@@ -2419,7 +2419,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
     }
 
     if (showProfileEdit) {
-        return <ProfileSetupScreen user={user} userData={userData} onComplete={updateAdminProfile} theme={settings?.darkMode ? 'purple' : 'orange'} config={config} />;
+        return <ProfileSetupScreen user={user} userData={userData} onComplete={updateAdminProfile} theme={settings?.darkMode ? 'purple' : 'orange'} config={config} onClose={() => setShowProfileEdit(false)} />;
     }
 
     const checkMaintenanceStatus = () => {
@@ -6469,24 +6469,21 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 </div>
 
                                 {/* Font Scale Slider Redesign */}
-                                <div className="space-y-4 p-5 bg-surface-container dark:bg-black/20 border border-outline/20 rounded-2xl">
+                                <div className="space-y-4 p-5 bg-surface-container border border-outline/20 rounded-2xl shadow-sm">
                                     <div className="flex justify-between items-center mb-1">
                                         <div className="flex items-center gap-2">
-                                            <div className="p-1.5 bg-zinc-100 dark:bg-surface/5 rounded-lg">
-                                                <FileText size={14} className="text-zinc-500" />
+                                            <div className="p-1.5 bg-primary/10 rounded-lg">
+                                                <FileText size={16} className="text-primary" />
                                             </div>
-                                            <span className="text-sm font-bold text-on-surface-variant dark:text-on-surface-variant uppercase tracking-widest">Adjust Text Size</span>
+                                            <span className="text-sm font-bold text-on-surface uppercase tracking-wider">Adjust Text Size</span>
                                         </div>
-                                        <span className="text-sm font-black text-primary dark:text-primary bg-surface dark:bg-surface/5 px-2 py-0.5 rounded-lg border border-black/5 dark:border-white/10">{Math.round(settings?.fontScale * 100)}%</span>
+                                        <span className="text-sm font-black text-primary bg-primary/10 px-2.5 py-1 rounded-xl border border-primary/30 shadow-sm">{Math.round(settings?.fontScale * 100)}%</span>
                                     </div>
-                                    <div className="relative pt-2 group">
-                                        <div className="absolute top-1/2 -translate-y-1/2 w-full h-1.5 bg-zinc-200 dark:bg-black/40 rounded-full overflow-hidden">
+                                    <div className="relative pt-3 pb-1">
+                                        <div className="w-full h-3 bg-surface-container-highest border border-outline/40 rounded-full overflow-hidden shadow-inner relative">
                                             <div
-                                                className="h-full transition-all duration-300"
-                                                style={{
-                                                    width: `${((settings?.fontScale - 0.8) / (1.3 - 0.8)) * 100}%`,
-                                                    backgroundColor: settings?.darkMode ? '#7C3AED' : '#2E7D32'
-                                                }}
+                                                className="h-full bg-primary rounded-full shadow-[0_0_12px_rgba(127,203,68,0.5)] transition-all duration-150"
+                                                style={{ width: `${Math.max(4, Math.min(100, ((settings?.fontScale - 0.8) / (1.3 - 0.8)) * 100))}%` }}
                                             />
                                         </div>
                                         <input
@@ -6494,36 +6491,55 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             min="0.8" max="1.3" step="0.05"
                                             value={settings?.fontScale || 1.0}
                                             onChange={(e) => updateSettings?.({ fontScale: parseFloat(e.target.value) })}
-                                            className="relative z-10 w-full h-1.5 bg-transparent appearance-none cursor-pointer outline-none slider-admin-premium"
+                                            className="absolute top-1 left-0 z-20 w-full h-8 bg-transparent appearance-none cursor-pointer outline-none slider-admin-premium"
+                                            aria-label="Adjust Text Size Slider"
                                         />
                                         <style>{`
+                                            .slider-admin-premium {
+                                                -webkit-appearance: none;
+                                            }
                                             .slider-admin-premium::-webkit-slider-thumb {
                                                 -webkit-appearance: none;
                                                 appearance: none;
-                                                width: 22px;
-                                                height: 22px;
-                                                background: white;
-                                                border: 4px solid ${settings?.darkMode ? '#7C3AED' : '#2E7D32'};
+                                                width: 26px;
+                                                height: 26px;
+                                                background: #ffffff;
+                                                border: 4px solid var(--color-primary);
                                                 border-radius: 50%;
                                                 cursor: grab;
-                                                box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-                                                transition: all 0.2s ease;
+                                                box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), 0 0 10px var(--color-primary);
+                                                transition: transform 0.15s ease, box-shadow 0.15s ease;
                                             }
-                                            .slider-admin-premium::-webkit-slider-thumb:hover {
+                                            .slider-admin-premium::-webkit-slider-thumb:hover, .slider-admin-premium::-webkit-slider-thumb:active {
                                                 transform: scale(1.15);
-                                            }
-                                            .slider-admin-premium::-webkit-slider-thumb:active {
-                                                cursor: grabbing;
-                                                transform: scale(0.95);
+                                                box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 16px var(--color-primary);
                                             }
                                             .dark .slider-admin-premium::-webkit-slider-thumb {
-                                                background: #1A1A1A;
+                                                background: #0F141E;
                                             }
                                         `}</style>
-                                        <div className="flex justify-between mt-3 text-[10px] font-bold text-zinc-400 uppercase tracking-tighter">
-                                            <span>Compact</span>
-                                            <span>Default</span>
-                                            <span>Large</span>
+                                        <div className="flex justify-between items-center mt-4 pt-1">
+                                            {[
+                                                { label: 'Compact', scale: 0.85 },
+                                                { label: 'Default', scale: 1.0 },
+                                                { label: 'Large', scale: 1.25 }
+                                            ].map(btn => {
+                                                const isActive = Math.abs((settings?.fontScale || 1.0) - btn.scale) < 0.08;
+                                                return (
+                                                    <button
+                                                        key={btn.label}
+                                                        type="button"
+                                                        onClick={() => updateSettings?.({ fontScale: btn.scale })}
+                                                        className={`text-xs font-bold px-3 py-1.5 rounded-xl transition-all ${
+                                                            isActive
+                                                                ? 'bg-primary text-on-primary shadow-sm ring-1 ring-primary/40 scale-105'
+                                                                : 'text-on-surface-variant hover:text-on-surface bg-surface-container-high border border-outline/20 hover:border-outline'
+                                                        }`}
+                                                    >
+                                                        {btn.label} ({Math.round(btn.scale * 100)}%)
+                                                    </button>
+                                                );
+                                            })}
                                         </div>
                                     </div>
                                 </div>

@@ -62,41 +62,43 @@
 
   /* ========================================================
      THEME 2: DARK
-     Premium dark experience (near-black/navy, elevated surfaces)
+  /* ========================================================
+     THEME 2: LIME DARK (REPLACED DARK WITH #7fcb44)
+     Deep night experience with vibrant electric lime #7fcb44
      ======================================================== */
   .dark, .theme-dark {
-    --color-bg-page: #0B0F17;
-    --color-surface: #111827;
-    --color-surface-dim: #0B0F17;
-    --color-surface-container-lowest: #070A10;
-    --color-surface-container-low: #0F172A;
-    --color-surface-container: #161F30;
-    --color-surface-container-high: #1E293B;
-    --color-surface-container-highest: #283548;
+    --color-bg-page: #080B10;
+    --color-surface: #0F141E;
+    --color-surface-dim: #080B10;
+    --color-surface-container-lowest: #05070C;
+    --color-surface-container-low: #0C101A;
+    --color-surface-container: #131A26;
+    --color-surface-container-high: #1A2433;
+    --color-surface-container-highest: #233044;
     
     --color-on-surface: #F8FAFC;
     --color-on-surface-variant: #94A3B8;
     
-    --color-primary: #10B981;
-    --color-primary-hover: #059669;
-    --color-primary-container: #064E3B;
-    --color-on-primary: #FFFFFF;
-    --color-on-primary-container: #A7F3D0;
+    --color-primary: #7fcb44;
+    --color-primary-hover: #6eb537;
+    --color-primary-container: #1b380b;
+    --color-on-primary: #071203;
+    --color-on-primary-container: #d9f7be;
     
-    --color-secondary: #6366F1;
-    --color-secondary-hover: #4F46E5;
-    --color-secondary-container: #312E81;
-    --color-on-secondary: #FFFFFF;
-    --color-on-secondary-container: #C7D2FE;
+    --color-secondary: #a3e635;
+    --color-secondary-hover: #84cc16;
+    --color-secondary-container: #23380b;
+    --color-on-secondary: #071203;
+    --color-on-secondary-container: #ecfccb;
     
-    --color-accent: #38BDF8;
-    --color-accent-container: #0C4A6E;
+    --color-accent: #7fcb44;
+    --color-accent-container: #1b380b;
     
-    --color-outline: #1E293B;
-    --color-outline-strong: #334155;
+    --color-outline: #1A2433;
+    --color-outline-strong: #2E3E55;
     
-    --color-success: #22C55E;
-    --color-success-container: #064E3B;
+    --color-success: #7fcb44;
+    --color-success-container: #1b380b;
     --color-warning: #F59E0B;
     --color-warning-container: #78350F;
     --color-error: #EF4444;

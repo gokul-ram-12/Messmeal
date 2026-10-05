@@ -69,7 +69,7 @@ const AuthSubPage = ({ role, onBack, onGoogleLogin, onEmailLogin, loading, error
             <div className="flex items-center gap-3 mb-8">
                 <motion.img
                     layoutId="logo"
-                    src="/pwa.png"
+                    src="/logo.png"
                     alt="MessMeal"
                     className="h-10 w-10 object-contain"
                     onError={(e) => { e.target.src = '/pwa-512x512.png'; }}
@@ -384,24 +384,13 @@ export const LandingPage = ({ onLogin, onEmailLogin, loading, error, config }) =
                     <div className="w-full max-w-sm flex flex-col items-center justify-center gap-2 md:gap-3">
                         
                         {/* Logo Hero - Large & Prominent */}
-                        <div className="relative group w-full flex justify-center">
-                            <div className="absolute inset-0 bg-gradient-to-br from-primary/20 to-secondary/20 rounded-full blur-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
+                        <div className="relative group w-full flex justify-center mb-2">
+                            <div className="absolute inset-0 bg-gradient-to-br from-primary/25 to-secondary/25 rounded-full blur-3xl opacity-60 group-hover:opacity-100 transition-opacity duration-500 scale-90"></div>
                             <img
-                                src="/pwa-512x512.png"
+                                src="/logo.png"
                                 alt="MessMeal Logo"
-                                className="h-32 w-32 sm:h-40 sm:w-40 md:h-48 md:w-48 object-contain relative z-10 drop-shadow-2xl"
-                                onError={(e) => { e.target.src = '/pwa-192x192.png'; }}
-                            />
-                        </div>
-
-                        {/* Additional Image - MESSMEAL1 - Closer to logo */}
-                        <div className="relative group w-full flex justify-center -mt-1 md:-mt-2">
-                            <div className="absolute inset-0 bg-gradient-to-br from-primary/20 to-secondary/20 rounded-full blur-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
-                            <img
-                                src="/MESSMEAL1.png"
-                                alt="MessMeal Welcome"
-                                className="h-auto w-48 sm:w-56 md:w-72 lg:w-80 object-contain relative z-10 drop-shadow-2xl"
-                                onError={(e) => { e.target.style.display = 'none'; }}
+                                className="h-44 w-auto sm:h-52 md:h-64 max-w-[85vw] object-contain relative z-10 drop-shadow-2xl transition-transform duration-300 hover:scale-105"
+                                onError={(e) => { e.target.src = '/pwa-512x512.png'; }}
                             />
                         </div>
 

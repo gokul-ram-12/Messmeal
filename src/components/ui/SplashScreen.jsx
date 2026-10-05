@@ -57,7 +57,7 @@ export const SplashScreen = ({ onComplete }) => {
                 >
                     <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-surface border border-outline/30 shadow-card flex items-center justify-center p-3 relative overflow-hidden">
                         <img
-                            src="/pwa.png"
+                            src="/logo.png"
                             alt="MessMeal Logo"
                             className="w-full h-full object-contain"
                             onError={(e) => { e.currentTarget.src = '/pwa-512x512.png'; }}

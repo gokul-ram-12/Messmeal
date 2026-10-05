@@ -91,7 +91,22 @@ const App = () => {
     }
   });
 
-  const [viewMode, setViewMode] = useState('user'); // 'user' or 'admin'
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      return sessionStorage.getItem('messmeal_view_mode') || 'user';
+    } catch {
+      return 'user';
+    }
+  });
+
+  const changeViewMode = (mode) => {
+    try {
+      sessionStorage.setItem('messmeal_view_mode', mode);
+    } catch {
+      // ignore
+    }
+    setViewMode(mode);
+  };
 
   // Settings & Theme
   const [settings, setSettings] = useState(() => {
@@ -197,12 +212,16 @@ const App = () => {
           if (docSnap.exists()) {
             const data = docSnap.data();
             setUserData(data);
-            // If super_admin or mini_admin, set admin view (handles page refresh)
-            if (data.role === 'super_admin') setViewMode('admin');
-            if (data.role === 'mini_admin' &&
-                data.approved === true &&
-                data.adminApproved === true) {
-                setViewMode('admin');
+            // If super_admin or mini_admin, initialize admin view only if no session preference exists yet
+            const savedSessionMode = sessionStorage.getItem('messmeal_view_mode');
+            if (!savedSessionMode) {
+              if (data.role === 'super_admin') {
+                changeViewMode('admin');
+              } else if (data.role === 'mini_admin' &&
+                  data.approved === true &&
+                  data.adminApproved === true) {
+                changeViewMode('admin');
+              }
             }
           } else {
             setUserData(null);
@@ -330,7 +349,7 @@ const App = () => {
             await updateDoc(userRef, { role: 'super_admin', approved: true });
         }
       }
-      setViewMode('admin');
+      changeViewMode('admin');
     } catch (error) {
       console.error("Email login error:", error);
       setAuthError("Invalid Admin credentials");
@@ -431,11 +450,11 @@ const App = () => {
           // User tried to access admin but doesn't have privileges
           setAuthError('You do not have admin privileges. Logging in as regular user.');
           toast.error('Admin access denied.');
-          setViewMode('user');
+          changeViewMode('user');
         } else if (role === 'super_admin') {
-          setViewMode('admin');
+          changeViewMode('admin');
         } else {
-          setViewMode('user');
+          changeViewMode('user');
         }
       } else {
         const existingData = userSnap.data();
@@ -476,24 +495,24 @@ const App = () => {
         // Force refresh super_admin role if email matches
         if (isSuperAdminEmail && (existingData.role !== 'super_admin' || !existingData.approved)) {
           await updateDoc(userRef, { role: 'super_admin', approved: true });
-          setViewMode('admin');
+          changeViewMode('admin');
           toast.success('Super Admin access refreshed!');
         } else if (existingData.role === 'revoked') {
           // Handled in the render section
           toast.error('Your access has been revoked. Contact the administrator.');
-          setViewMode('user');
+          changeViewMode('user');
         } else if (existingData.role === 'super_admin') {
-          setViewMode('admin');
+          changeViewMode('admin');
           toast.success(`Welcome back, ${existingData.name || email.split('@')[0]}!`);
         } else if (intendedRole === 'admin') {
           // User tried to access admin but they're not super_admin and not approved mini_admin
           setAuthError('You do not have admin privileges. Defaulting to user view.');
           toast.error('Admin access denied. You have been logged in as a regular user.');
-          setViewMode('user');
+          changeViewMode('user');
         } else {
           // All other users (students, faculty, mini_admin without approval) → user view
           // They can switch to admin via button if they have proper admin role
-          setViewMode('user');
+          changeViewMode('user');
           toast.success(`Welcome back, ${existingData.name || email.split('@')[0]}!`);
         }
       }
@@ -516,21 +535,40 @@ const App = () => {
 
   const logout = async () => {
     localStorage.removeItem('isLoggedIn');
+    try {
+      sessionStorage.removeItem('messmeal_view_mode');
+    } catch {
+      // ignore
+    }
     setIsBlocked(false);
     await signOut(auth);
-    setViewMode('user');
+    changeViewMode('user');
   };
-
 
   const handleProfileComplete = async (profileData) => {
     let updatePayload = null;
     try {
-      updatePayload = {
-        ...profileData,
+      const rawPayload = {
+        name: String(profileData.name || user?.displayName || user?.email?.split('@')[0] || '').trim(),
+        email: String(user?.email || userData?.email || '').trim().toLowerCase(),
+        role: userData?.role || 'student',
+        approved: true,
+        adminApproved: Boolean(userData?.adminApproved),
         hostel: String(profileData.hostel || '').trim().toUpperCase(),
         messType: String(profileData.messType || '').trim().toUpperCase(),
+        avatar: profileData.avatar || 'boy',
+        registrationId: String(profileData.registrationId || '').trim().toUpperCase(),
+        studyingYear: String(profileData.studyingYear || '1'),
         updatedAt: new Date().toISOString()
       };
+
+      // Strip any undefined or null values to prevent Firestore assertion errors
+      updatePayload = {};
+      for (const [key, value] of Object.entries(rawPayload)) {
+        if (value !== undefined && value !== null) {
+          updatePayload[key] = value;
+        }
+      }
 
       // Validate required fields
       if (!updatePayload.name || !updatePayload.hostel || !updatePayload.messType) {
@@ -539,7 +577,8 @@ const App = () => {
       }
 
       console.log('Updating profile with payload:', updatePayload);
-      await setDoc(doc(db, 'artifacts', appId, 'users', user.uid), updatePayload, { merge: true });
+      const userRef = doc(db, 'artifacts', appId, 'users', user.uid);
+      await setDoc(userRef, updatePayload, { merge: true });
       toast.success("Profile saved!");
       console.log('Profile saved successfully');
     } catch (error) {
@@ -550,7 +589,7 @@ const App = () => {
       } else if (error.code === 'unauthenticated') {
         toast.error("You need to be logged in to update profile.");
       } else {
-        toast.error(`Failed to update profile: ${error.message}`);
+        toast.error(`Failed to update profile: ${error.message || 'Network or Firestore error'}`);
       }
       throw error;
     }
@@ -651,7 +690,7 @@ const App = () => {
                   user={user}
                   userData={userData}
                   onLogout={logout}
-                  onSwitchToUser={() => setViewMode('user')}
+                  onSwitchToUser={() => changeViewMode('user')}
                   config={config}
                   onUpdateConfig={onUpdateConfig}
                   settings={settings}
@@ -664,7 +703,7 @@ const App = () => {
                 user={user}
                 userData={userData}
                 onLogout={logout}
-                onSwitchToAdmin={() => setViewMode('admin')}
+                onSwitchToAdmin={() => changeViewMode('admin')}
                 canSwitchToAdmin={canSwitchToAdmin}
                 config={config}
                 settings={settings}

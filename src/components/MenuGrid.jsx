@@ -205,8 +205,8 @@ export const MenuGrid = ({
 
                     if (status === 'ONGOING') {
                         statusLabel = "Ongoing";
-                        cardClass = `${bannerData ? bannerData.border : 'border-primary'} ring-2 ring-primary/20 shadow-md scale-[1.01]`;
-                        badgeClass = "bg-primary text-on-primary font-bold";
+                        cardClass = `${bannerData ? bannerData.border : 'border-2 border-primary'} ring-4 ring-primary/25 shadow-[0_12px_36px_rgba(127,203,68,0.22)] scale-[1.02] bg-surface relative z-10`;
+                        badgeClass = "bg-primary text-on-primary font-black shadow-sm flex items-center";
                     } else if (status === 'COMPLETED') {
                         statusLabel = "Ended";
                         cardClass = `${cardClass} opacity-75`;
@@ -260,7 +260,7 @@ export const MenuGrid = ({
                             {/* Card Header */}
                             <div className="p-4 sm:p-5 flex justify-between items-center gap-2 border-b border-outline/20">
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${status === 'ONGOING' ? 'bg-primary text-on-primary shadow-sm' : 'bg-primary/10 text-primary'}`}>
                                         <IconComponent size={18} />
                                     </div>
                                     <h3 className="font-heading font-bold text-base sm:text-lg text-on-surface tracking-tight truncate">
@@ -268,6 +268,12 @@ export const MenuGrid = ({
                                     </h3>
                                 </div>
                                 <span className={`shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider ${badgeClass}`}>
+                                    {status === 'ONGOING' && (
+                                        <span className="relative flex h-2 w-2 mr-1.5">
+                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-85"></span>
+                                            <span className="relative inline-flex rounded-full h-2 w-2 bg-white"></span>
+                                        </span>
+                                    )}
                                     {statusLabel}
                                 </span>
                             </div>

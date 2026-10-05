@@ -4,17 +4,13 @@ import { toast } from 'react-hot-toast';
 import { Button } from './ui/Button';
 import { DEFAULT_HOSTELS, DEFAULT_MESS_TYPES } from '../lib/constants';
 
-export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadOnly = false }) => {
+export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadOnly = false, onClose = null }) => {
     const defaultHostels = config?.hostels || DEFAULT_HOSTELS;
     const defaultMessTypes = config?.messTypes || DEFAULT_MESS_TYPES;
-    
-    // Check if user is a super admin
-    const isSuperAdmin = userData?.role === 'super_admin';
     
     // Committee users can change their regular hostel, but checklist hostel is locked to assignedCommitteeHostel
     const isCommitteeUser = userData?.committeeRole;
     const hasAssignedCommitteeHostel = userData?.assignedCommitteeHostel ? true : false;
-    const hostelLockReason = userData?.hostelLockedReason;
     const isHostelLocked = Boolean(userData?.hostelLockedAt && userData?.role !== 'super_admin');
 
     const [name] = useState(userData?.name || user?.displayName || user?.email?.split('@')[0] || '');
@@ -48,13 +44,18 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                 name: sanitizedName,
                 hostel: sanitizedHostel,
                 messType: sanitizedMessType,
-                avatar,
+                avatar: avatar || 'boy',
                 registrationId: sanitizedRegId,
-                ...(userData?.role !== 'faculty' && { studyingYear }),
+                studyingYear: studyingYear || '1',
+                email: user?.email || userData?.email || '',
+                role: userData?.role || 'student',
+                approved: true,
+                adminApproved: Boolean(userData?.adminApproved),
                 updatedAt: new Date().toISOString()
             };
             await onComplete(payload);
             toast.success('Profile updated successfully!');
+            if (onClose) onClose();
         } catch (error) {
             console.error('Profile submission error:', error);
             // Error toast handled by handleProfileComplete in App.jsx
@@ -64,8 +65,17 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
     };
 
     return (
-        <div className="min-h-screen bg-page flex items-center justify-center p-3 sm:p-4">
-            <div className="bg-surface border border-outline/20 p-4 sm:p-8 rounded-2xl sm:rounded-3xl w-full max-w-md shadow-xl box-border overflow-hidden">
+        <div className="min-h-screen bg-page flex flex-col items-center justify-center p-3 sm:p-4 py-8">
+            <div className="bg-surface border border-outline/20 p-4 sm:p-8 rounded-2xl sm:rounded-3xl w-full max-w-md shadow-xl box-border overflow-hidden relative">
+                {onClose && (
+                    <button
+                        onClick={onClose}
+                        className="absolute top-4 right-4 p-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded-xl transition-colors"
+                        title="Close"
+                    >
+                        ✕
+                    </button>
+                )}
                 <div className="text-center mb-6 sm:mb-10">
                     <h1 className="font-heading text-2xl sm:text-4xl font-extrabold text-on-surface tracking-tighter mb-2 sm:mb-3">Complete Profile</h1>
                     <p className="text-on-surface-variant font-medium text-xs sm:text-sm">Step {step} of 2</p>
@@ -125,7 +135,7 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                                     }}
                                     placeholder={userData?.role === 'faculty'
                                         ? 'e.g. EMP1234'
-                                        : 'e.g. 23BCEXXXXX'}
+                                        : 'e.g. 23BCE10001'}
                                     className="w-full bg-slate-50 dark:bg-black/20
                                         border-b-2 border-primary/40
                                         focus:border-primary text-on-surface
@@ -141,8 +151,7 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                                 {userData?.role !== 'faculty' && (
                                     <p className="text-[10px] text-zinc-400
                                         mt-1 font-medium italic">
-                                        Format: 23BCEXXXXX
-                                        (2 digits + 3 letters + 4-5 digits)
+                                        At least 9 digits / characters (e.g. 23BCE10001)
                                     </p>
                                 )}
                             </div>
@@ -155,16 +164,15 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                                 }
 
                                 if (userData?.role !== 'faculty') {
-                                    const regPattern = /^\d{2}[A-Z]{3}\d{4,5}$/;
                                     if (!registrationId.trim()) {
                                         setRegistrationIdError(
                                             'Registration number is required.'
                                         );
                                         return;
                                     }
-                                    if (!regPattern.test(registrationId.trim())) {
+                                    if (registrationId.trim().length < 9) {
                                         setRegistrationIdError(
-                                            'Invalid format. Use format like 23BCEXXXXX'
+                                            'Registration number must be at least 9 digits/characters.'
                                         );
                                         return;
                                     }

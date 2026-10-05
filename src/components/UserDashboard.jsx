@@ -557,16 +557,15 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
     const saveRegId = async () => {
         const val = editRegId.trim().toUpperCase();
         if (userData?.role !== 'faculty') {
-            const regPattern = /^\d{2}[A-Z]{3}\d{4,5}$/;
             if (!val) {
                 setRegIdError(
                     'Registration number is required.'
                 );
                 return;
             }
-            if (!regPattern.test(val)) {
+            if (val.length < 9) {
                 setRegIdError(
-                    'Invalid format. Use format like 23BCEXXXXX'
+                    'Registration number must be at least 9 digits/characters.'
                 );
                 return;
             }
@@ -819,6 +818,7 @@ Keep the health tip short, practical and encouraging.`;
             theme={theme}
             config={config}
             isReadOnly={isPending}
+            onClose={() => setShowProfileEdit(false)}
         />;
     }
 
@@ -1240,52 +1240,71 @@ Keep the health tip short, practical and encouraging.`;
 
                                     const currentRating = ratings[meal] || 0;
                                     const accent = MEAL_ACCENTS[meal] || MEAL_ACCENTS.Breakfast;
-                                    const primaryBorder = "border-primary";
-                                    const primaryBg = "bg-primary";
+
+                                    const timing = activeTimings[meal];
+                                    const todayStr = new Date().toLocaleDateString('en-CA');
+                                    const isToday = selectedDate === todayStr;
+                                    let isOngoing = false;
+                                    let opensText = null;
+
+                                    if (timing && isToday) {
+                                        const now = new Date();
+                                        const currentMinutes = now.getHours() * 60 + now.getMinutes();
+                                        const startMinutes = getTimeMinutes(timing.start);
+                                        const endMinutes = getTimeMinutes(timing.end);
+                                        if (currentMinutes >= startMinutes && currentMinutes <= endMinutes) {
+                                            isOngoing = true;
+                                        } else if (currentMinutes < startMinutes) {
+                                            opensText = `OPENS ${timing.start}`;
+                                        }
+                                    }
+
+                                    let cardStyle = "rounded-3xl border border-outline/30 bg-surface text-on-surface shadow-sm hover:shadow-card transition-all duration-300";
+                                    let headerBg = "bg-surface-container-high text-on-surface border-b border-outline/20";
+                                    let titleColor = "text-on-surface";
+
+                                    if (isOngoing) {
+                                        cardStyle = "rounded-3xl border-2 border-primary ring-4 ring-primary/25 shadow-[0_12px_36px_rgba(127,203,68,0.22)] scale-[1.015] bg-surface relative z-10 transition-all duration-300";
+                                        headerBg = "bg-primary text-on-primary";
+                                        titleColor = "text-on-primary";
+                                    } else if (mealSubmitted) {
+                                        cardStyle = "rounded-3xl border border-primary/40 bg-primary/5 shadow-sm transition-all duration-300";
+                                        headerBg = "bg-primary/10 text-primary border-b border-primary/20";
+                                        titleColor = "text-primary";
+                                    } else if (!allowed) {
+                                        cardStyle = "rounded-3xl border border-outline/15 bg-surface-container opacity-60 transition-all duration-300";
+                                        headerBg = "bg-surface-container text-on-surface-variant border-b border-outline/10";
+                                        titleColor = "text-on-surface-variant";
+                                    }
 
                                     return (
-                                        <div key={meal} className={`rounded-[2rem] border-[4px] overflow-hidden transition-all duration-500 scale-[0.98] hover:scale-100 ${primaryBorder} ${mealSubmitted ? 'bg-primary/10 shadow-[0_8px_32px_rgba(var(--color-primary),0.2)]' :
-                                            !allowed ? 'bg-zinc-100 bg-surface-container opacity-60' :
-                                                'bg-surface text-on-surface shadow-md'
-                                            }`}>
+                                        <div key={meal} className={`overflow-hidden ${cardStyle}`}>
                                             {/* Header */}
-                                            <div className={`px-4 sm:px-5 py-3 sm:py-4 flex items-center justify-between flex-wrap gap-2 ${primaryBg}`}>
-                                                <h4 className="font-heading font-black text-white dark:text-on-surface tracking-tight text-lg uppercase">{meal}</h4>
+                                            <div className={`px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between flex-wrap gap-2 ${headerBg}`}>
+                                                <h4 className={`font-heading font-black tracking-tight text-lg uppercase ${titleColor}`}>{meal}</h4>
                                                 <div className="flex items-center gap-2">
-                                                    {/* Timing status badge */}
-                                                    {(() => {
-                                                        const timing = activeTimings[meal];
-                                                        if (!timing) return null;
-                                                        const todayStr =
-                                                            new Date().toLocaleDateString('en-CA');
-                                                        if (selectedDate !== todayStr) return null;
-                                                        const now = new Date();
-                                                        const currentMinutes =
-                                                            now.getHours() * 60 + now.getMinutes();
-                                                        const startMinutes = getTimeMinutes(timing.start);
-
-                                                        if (currentMinutes < startMinutes) {
-                                                            return (
-                                                                <span className="bg-black/10 dark:bg-black/20 text-white dark:text-on-surface text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider">
-                                                                    OPENS {timing.start}
-                                                                </span>
-                                                            );
-                                                        }
-                                                        return (
-                                                            <span className="bg-black/10 dark:bg-black/20 text-white dark:text-on-surface text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider flex items-center gap-1">
-                                                                <span className="w-1.5 h-1.5 rounded-full bg-surface text-on-surface animate-pulse inline-block" />
-                                                                ONGOING
+                                                    {isOngoing && (
+                                                        <span className="bg-black/20 text-white text-[11px] font-black px-3.5 py-1.5 rounded-full uppercase tracking-wider flex items-center gap-1.5 border border-white/20 shadow-sm">
+                                                            <span className="relative flex h-2 w-2">
+                                                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-85"></span>
+                                                                <span className="relative inline-flex rounded-full h-2 w-2 bg-white"></span>
                                                             </span>
-                                                        );
-                                                    })()}
+                                                            LIVE • ONGOING
+                                                        </span>
+                                                    )}
+                                                    {opensText && !isOngoing && (
+                                                        <span className="bg-surface-container-highest text-on-surface-variant text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider border border-outline/20">
+                                                            {opensText}
+                                                        </span>
+                                                    )}
                                                     {mealSubmitted && (
-                                                        <span className="bg-surface/20 text-white dark:text-black text-[10px] font-black px-3 py-1.5 rounded-full uppercase">
+                                                        <span className="bg-primary/20 text-primary text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider border border-primary/30">
                                                             SUBMITTED
                                                         </span>
                                                     )}
                                                     {!allowed && !mealSubmitted && (
-                                                        <span className="bg-black/10 text-white/70 text-[10px] font-black px-3 py-1.5 rounded-full uppercase mr-1">
-                                                            Pending
+                                                        <span className="bg-surface-container text-on-surface-variant/80 text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider">
+                                                            {message || 'Pending'}
                                                         </span>
                                                     )}
                                                 </div>
@@ -1845,59 +1864,83 @@ Keep the health tip short, practical and encouraging.`;
 
 
                                 {/* Font Scale Slider Redesign */}
-                                <div className="space-y-4 p-5 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
+                                <div className="space-y-4 p-5 bg-surface-container border border-outline/20 rounded-2xl shadow-sm">
                                     <div className="flex justify-between items-center mb-1">
                                         <div className="flex items-center gap-2">
                                             <div className="p-1.5 bg-primary/10 rounded-lg">
-                                                <FileText size={14} className="text-primary" />
+                                                <FileText size={16} className="text-primary" />
                                             </div>
-                                            <span className="text-sm font-bold text-mid uppercase tracking-widest">Adjust Text Size</span>
+                                            <span className="text-sm font-bold text-on-surface uppercase tracking-wider">Adjust Text Size</span>
                                         </div>
-                                        <span className="text-sm font-black text-primary bg-primary/10 px-2 py-0.5 rounded-lg border border-primary/20">{Math.round(settings?.fontScale * 100)}%</span>
+                                        <span className="text-sm font-black text-primary bg-primary/10 px-2.5 py-1 rounded-xl border border-primary/30 shadow-sm">{Math.round(settings?.fontScale * 100)}%</span>
                                     </div>
-                                    <div className="relative pt-2 group">
-                                        <div className="absolute top-1/2 -translate-y-1/2 w-full h-1.5 bg-zinc-100 dark:bg-black/40 rounded-full overflow-hidden">
+
+                                    {/* Interactive touch slider */}
+                                    <div className="relative pt-3 pb-1">
+                                        {/* Background Track */}
+                                        <div className="w-full h-3 bg-surface-container-highest border border-outline/40 rounded-full overflow-hidden shadow-inner relative">
                                             <div
-                                                className="h-full bg-gradient-to-r from-primary/60 to-primary transition-all duration-300"
-                                                style={{ width: `${((settings?.fontScale - 0.8) / (1.3 - 0.8)) * 100}%` }}
+                                                className="h-full bg-primary rounded-full shadow-[0_0_12px_rgba(127,203,68,0.5)] transition-all duration-150"
+                                                style={{ width: `${Math.max(4, Math.min(100, ((settings?.fontScale - 0.8) / (1.3 - 0.8)) * 100))}%` }}
                                             />
                                         </div>
+                                        {/* Input Range Overlay */}
                                         <input
                                             type="range"
                                             min="0.8" max="1.3" step="0.05"
                                             value={settings?.fontScale || 1.0}
                                             onChange={(e) => updateSettings?.({ fontScale: parseFloat(e.target.value) })}
-                                            className="relative z-10 w-full h-1.5 bg-transparent appearance-none cursor-pointer outline-none slider-premium"
+                                            className="absolute top-1 left-0 z-20 w-full h-8 bg-transparent appearance-none cursor-pointer outline-none slider-premium"
+                                            aria-label="Adjust Text Size Slider"
                                         />
                                         <style>{`
+                                            .slider-premium {
+                                                -webkit-appearance: none;
+                                            }
                                             .slider-premium::-webkit-slider-thumb {
                                                 -webkit-appearance: none;
                                                 appearance: none;
-                                                width: 22px;
-                                                height: 22px;
-                                                background: white;
-                                                border: 4px solid rgba(var(--color-primary), 1);
+                                                width: 26px;
+                                                height: 26px;
+                                                background: #ffffff;
+                                                border: 4px solid var(--color-primary);
                                                 border-radius: 50%;
                                                 cursor: grab;
-                                                box-shadow: 0 4px 12px rgba(var(--color-primary), 0.3);
-                                                transition: all 0.2s ease;
+                                                box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), 0 0 10px var(--color-primary);
+                                                transition: transform 0.15s ease, box-shadow 0.15s ease;
                                             }
-                                            .slider-premium::-webkit-slider-thumb:hover {
+                                            .slider-premium::-webkit-slider-thumb:hover, .slider-premium::-webkit-slider-thumb:active {
                                                 transform: scale(1.15);
-                                                box-shadow: 0 6px 16px rgba(var(--color-primary), 0.4);
-                                            }
-                                            .slider-premium::-webkit-slider-thumb:active {
-                                                cursor: grabbing;
-                                                transform: scale(0.95);
+                                                box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 16px var(--color-primary);
                                             }
                                             .dark .slider-premium::-webkit-slider-thumb {
-                                                background: #1e293b;
+                                                background: #0F141E;
                                             }
                                         `}</style>
-                                        <div className="flex justify-between mt-3 text-[10px] font-bold text-zinc-400 uppercase tracking-tighter">
-                                            <span>Compact</span>
-                                            <span>Default</span>
-                                            <span>Large</span>
+
+                                        {/* Direct Quick Tap Buttons */}
+                                        <div className="flex justify-between items-center mt-4 pt-1">
+                                            {[
+                                                { label: 'Compact', scale: 0.85 },
+                                                { label: 'Default', scale: 1.0 },
+                                                { label: 'Large', scale: 1.25 }
+                                            ].map(btn => {
+                                                const isActive = Math.abs((settings?.fontScale || 1.0) - btn.scale) < 0.08;
+                                                return (
+                                                    <button
+                                                        key={btn.label}
+                                                        type="button"
+                                                        onClick={() => updateSettings?.({ fontScale: btn.scale })}
+                                                        className={`text-xs font-bold px-3 py-1.5 rounded-xl transition-all ${
+                                                            isActive
+                                                                ? 'bg-primary text-on-primary shadow-sm ring-1 ring-primary/40 scale-105'
+                                                                : 'text-on-surface-variant hover:text-on-surface bg-surface-container-high border border-outline/20 hover:border-outline'
+                                                        }`}
+                                                    >
+                                                        {btn.label} ({Math.round(btn.scale * 100)}%)
+                                                    </button>
+                                                );
+                                            })}
                                         </div>
                                     </div>
                                 </div>
