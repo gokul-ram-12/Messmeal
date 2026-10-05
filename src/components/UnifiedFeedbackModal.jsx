@@ -63,40 +63,40 @@ export const UnifiedFeedbackModal = ({ isOpen, onClose, initialEmail = '', confi
 
     return (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xl z-[100] flex items-center justify-center p-4">
-            <Card className="w-full max-w-lg relative animate-slide-up">
+            <Card className="w-full max-w-lg relative animate-slide-up max-h-[90vh] overflow-y-auto p-4 sm:p-6">
                 <button
                     onClick={onClose}
-                    className="absolute top-4 right-4 p-2 text-mid hover:text-dark dark:hover:text-white hover:bg-black/10 dark:hover:bg-white/10 rounded-full transition-colors"
+                    className="absolute top-4 right-4 p-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded-full transition-colors"
                 >
                     <X size={20} />
                 </button>
 
                 <div className="mb-6 pr-8">
-                    <h2 className="text-2xl font-heading font-bold text-dark dark:text-white tracking-tight">Report Bug / Feedback</h2>
-                    <p className="text-sm text-mid mt-1">Found an issue or have a suggestion? Let us know!</p>
+                    <h2 className="text-xl sm:text-2xl font-heading font-bold text-on-surface tracking-tight">Report Bug / Feedback</h2>
+                    <p className="text-sm text-on-surface-variant mt-1">Found an issue or have a suggestion? Let us know!</p>
                 </div>
 
                 <div className="space-y-4">
                     <div>
-                        <label className="block text-xs font-bold text-mid uppercase tracking-widest mb-2">Email Address</label>
+                        <label className="block text-xs font-bold text-on-surface-variant uppercase tracking-widest mb-2">Email Address</label>
                         <input
                             type="email"
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="your@email.com"
-                            className="w-full p-4 bg-black/20 dark:bg-black/40 border border-black/20 dark:border-white/10 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-dark dark:text-white placeholder-mid shadow-inner"
+                            className="w-full p-3 sm:p-4 bg-surface-container border border-outline/30 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-on-surface placeholder:text-on-surface-variant/50 shadow-inner"
                         />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label className="block text-xs font-bold text-mid uppercase tracking-widest mb-2">Hostel</label>
                             <select
                                 value={hostel}
                                 onChange={(e) => setHostel(e.target.value)}
-                                className="w-full p-4 bg-black/20 dark:bg-black/40 border border-black/20 dark:border-white/10 rounded-xl outline-none focus:border-primary text-dark dark:text-white appearance-none"
+                                className="w-full p-4 bg-black/20 dark:bg-black/40 border border-black/20 dark:border-white/10 rounded-xl outline-none focus:border-primary text-on-surface appearance-none"
                             >
-                                {hostels.map(h => <option key={h} value={h} className="bg-white dark:bg-[#1A1A2E]">{h}</option>)}
+                                {hostels.map(h => <option key={h} value={h} className="bg-surface-container">{h}</option>)}
                             </select>
                         </div>
                         <div>
@@ -104,9 +104,9 @@ export const UnifiedFeedbackModal = ({ isOpen, onClose, initialEmail = '', confi
                             <select
                                 value={messType}
                                 onChange={(e) => setMessType(e.target.value)}
-                                className="w-full p-4 bg-black/20 dark:bg-black/40 border border-black/20 dark:border-white/10 rounded-xl outline-none focus:border-primary text-dark dark:text-white appearance-none"
+                                className="w-full p-4 bg-black/20 dark:bg-black/40 border border-black/20 dark:border-white/10 rounded-xl outline-none focus:border-primary text-on-surface appearance-none"
                             >
-                                {messTypes.map(t => <option key={t} value={t} className="bg-white dark:bg-[#1A1A2E]">{t}</option>)}
+                                {messTypes.map(t => <option key={t} value={t} className="bg-surface-container">{t}</option>)}
                             </select>
                         </div>
                     </div>
@@ -117,13 +117,13 @@ export const UnifiedFeedbackModal = ({ isOpen, onClose, initialEmail = '', confi
                             value={description}
                             onChange={(e) => setDescription(e.target.value)}
                             placeholder="Please describe the issue or feedback in detail..."
-                            className="w-full p-4 bg-black/20 dark:bg-black/40 border border-black/20 dark:border-white/10 rounded-xl h-32 outline-none resize-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-dark dark:text-white placeholder-mid shadow-inner"
+                            className="w-full p-4 bg-black/20 dark:bg-black/40 border border-black/20 dark:border-white/10 rounded-xl h-32 outline-none resize-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-on-surface placeholder-mid shadow-inner"
                         />
                     </div>
 
                     <div>
                         <label className="block text-xs font-bold text-mid uppercase tracking-widest mb-2">Screenshot (Optional)</label>
-                        <div className="border-2 border-dashed border-primary/40 hover:border-primary hover:shadow-glow text-dark dark:text-white rounded-2xl p-6 text-center transition-all bg-black/10 dark:bg-white/5 hover:bg-black/20 dark:hover:bg-white/10 backdrop-blur-sm">
+                        <div className="border-2 border-dashed border-primary/40 hover:border-primary hover:shadow-glow text-on-surface rounded-2xl p-6 text-center transition-all bg-black/10 dark:bg-surface/5 hover:bg-black/20 dark:hover:bg-surface/10 backdrop-blur-sm">
                             <input type="file" accept="image/*" onChange={handleImageUpload} id="unified-proof-upload" className="hidden" />
                             <label htmlFor="unified-proof-upload" className="cursor-pointer block">
                                 {proofImage ? (
@@ -135,10 +135,10 @@ export const UnifiedFeedbackModal = ({ isOpen, onClose, initialEmail = '', confi
                                     </div>
                                 ) : (
                                     <>
-                                        <div className="w-14 h-14 mx-auto bg-black/10 dark:bg-white/10 border border-black/20 dark:border-white/20 shadow-sm rounded-full flex items-center justify-center mb-3 text-dark dark:text-white hover:text-primary transition-colors">
+                                        <div className="w-14 h-14 mx-auto bg-black/10 dark:bg-surface/10 border border-black/20 dark:border-white/20 shadow-sm rounded-full flex items-center justify-center mb-3 text-on-surface hover:text-primary transition-colors">
                                             <Camera size={24} />
                                         </div>
-                                        <span className="text-sm font-semibold text-dark dark:text-white block">Add a Screenshot</span>
+                                        <span className="text-sm font-semibold text-on-surface block">Add a Screenshot</span>
                                         <span className="text-xs text-mid mt-1 block font-medium">PNG, JPG up to 1MB</span>
                                     </>
                                 )}

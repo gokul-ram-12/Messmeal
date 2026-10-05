@@ -77,7 +77,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
     const monthlyDocId =
         `${committeeRole}_${hostel}_monthly_${currentMonth}`;
 
-    const parseChecklistFromId = (docId) => {
+    const parseChecklistFromId = React.useCallback((docId) => {
         if (!docId) return { matches: false, date: '' };
         const prefix = `${committeeRole}_${hostel}_`;
         if (!docId.startsWith(prefix)) {
@@ -88,7 +88,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             return { matches: true, date: '' };
         }
         return { matches: true, date: suffix };
-    };
+    }, [committeeRole, hostel]);
 
     const [currentTime, setCurrentTime] = useState(
         new Date()
@@ -508,7 +508,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
         
         const dates = Array.from(dateSet).sort();
         return dates;
-    }, [historyData, historyDateFrom, historyDateTo]);
+    }, [historyData, historyDateFrom, historyDateTo, parseChecklistFromId]);
 
     useEffect(() => {
         if (!showHistory) return;
@@ -745,7 +745,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                 justify-between flex-wrap gap-4">
                 <div>
                     <h2 className="text-2xl font-heading
-                        font-black text-dark dark:text-white
+                        font-black text-on-surface
                         tracking-tight">
                         {COMMITTEE_ROLES[committeeRole]}
                     </h2>
@@ -764,7 +764,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                 {lastEditedBy && (
                     <div className="text-[11px] font-bold
                         text-zinc-400 bg-zinc-100
-                        dark:bg-white/5 px-3 py-2 rounded-xl">
+                        dark:bg-surface/5 px-3 py-2 rounded-xl">
                         Last edited by {lastEditedBy}
                         {lastEditedAt && (
                             <span className="ml-1 opacity-60">
@@ -780,12 +780,12 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
 
             {/* Monthly Checklist (menu_daily only) */}
             {checklist.monthly && (
-                <Card className="bg-white dark:bg-[#16162A]
-                    border border-zinc-200 dark:border-white/10">
+                <Card className="bg-surface
+                    border border-outline/20">
                     <div className="flex items-center
                         justify-between mb-6">
                         <h3 className="font-heading font-black
-                            text-lg text-dark dark:text-white
+                            text-lg text-on-surface
                             tracking-tight flex items-center
                             gap-2">
                             <ClipboardList size={20}
@@ -831,7 +831,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                         </span>
                                         <p className="text-sm
                                             font-medium text-dark
-                                            dark:text-white
+                                            text-on-surface
                                             leading-relaxed flex-1">
                                             {item.text}
                                         </p>
@@ -852,7 +852,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                     font-black transition-all
                                                     ${entry.status === '✓'
                                                         ? 'bg-emerald-500 text-white'
-                                                        : 'bg-zinc-200 dark:bg-white/10 text-zinc-500'
+                                                        : 'bg-zinc-200 dark:bg-surface/10 text-zinc-500'
                                                     } ${isLocked ? 'opacity-60 cursor-not-allowed' : ''}`}
                                             >
                                                 ✓
@@ -870,7 +870,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                     font-black transition-all
                                                     ${entry.status === '✗'
                                                         ? 'bg-red-500 text-white'
-                                                        : 'bg-zinc-200 dark:bg-white/10 text-zinc-500'
+                                                        : 'bg-zinc-200 dark:bg-surface/10 text-zinc-500'
                                                     } ${isLocked ? 'opacity-60 cursor-not-allowed' : ''}`}
                                             >
                                                 ✗
@@ -892,13 +892,13 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                 }
                                                 placeholder="Remarks (required)"
                                                 className="flex-1 p-2
-                                                    text-sm bg-white
+                                                    text-sm bg-surface
                                                     dark:bg-black/40
                                                     border border-red-300
                                                     dark:border-red-500/30
                                                     rounded-xl outline-none
                                                     focus:border-red-500
-                                                    text-dark dark:text-white
+                                                    text-on-surface
                                                     placeholder-red-300"
                                             />
                                         )}
@@ -925,12 +925,12 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
 
             {/* Daily Checklist */}
             {checklist.daily && (
-                <Card className="bg-white dark:bg-[#16162A]
-                    border border-zinc-200 dark:border-white/10">
+                <Card className="bg-surface
+                    border border-outline/20">
                     <div className="flex items-center
                         justify-between mb-6">
                         <h3 className="font-heading font-black
-                            text-lg text-dark dark:text-white
+                            text-lg text-on-surface
                             tracking-tight flex items-center
                             gap-2">
                             <Clock size={20}
@@ -997,7 +997,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                         </span>
                                         <p className="text-sm
                                             font-medium text-dark
-                                            dark:text-white
+                                            text-on-surface
                                             leading-relaxed">
                                             {item.text}
                                         </p>
@@ -1022,7 +1022,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                     <div className="flex flex-col
                                                         items-center justify-center
                                                         py-6 gap-2 bg-zinc-50 dark:bg-black/20
-                                                        rounded-lg border border-dashed border-zinc-200 dark:border-white/10">
+                                                        rounded-lg border border-dashed border-outline/20">
                                                         <Clock4 size={18}
                                                             className="text-amber-400" />
                                                         <p className="text-[10px] font-black
@@ -1056,7 +1056,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                                     transition-all
                                                                     ${entry.status === '✓'
                                                                         ? 'bg-emerald-500 text-white'
-                                                                        : 'bg-zinc-200 dark:bg-white/10 text-zinc-500'
+                                                                        : 'bg-zinc-200 dark:bg-surface/10 text-zinc-500'
                                                                     } ${isLocked ? 'opacity-60 cursor-not-allowed' : ''}`}
                                                             >
                                                                 ✓
@@ -1079,7 +1079,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                                     transition-all
                                                                     ${entry.status === '✗'
                                                                         ? 'bg-red-500 text-white'
-                                                                        : 'bg-zinc-200 dark:bg-white/10 text-zinc-500'
+                                                                        : 'bg-zinc-200 dark:bg-surface/10 text-zinc-500'
                                                                     } ${isLocked ? 'opacity-60 cursor-not-allowed' : ''}`}
                                                             >
                                                                 ✗
@@ -1107,7 +1107,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                                 placeholder="Remarks (required)"
                                                                 className="flex-1
                                                                     p-2 text-sm
-                                                                    bg-white
+                                                                    bg-surface
                                                                     dark:bg-black/40
                                                                     border
                                                                     border-red-300
@@ -1116,7 +1116,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                                     outline-none
                                                                     focus:border-red-500
                                                                     text-dark
-                                                                    dark:text-white
+                                                                    text-on-surface
                                                                     placeholder-red-300"
                                                             />
                                                         )}
@@ -1132,7 +1132,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
 
                     {/* Overall Session Remarks */}
                     <div className="mt-6 pt-6 border-t
-                        border-zinc-100 dark:border-white/5">
+                        border-outline/10">
                         <h4 className="text-xs font-black
                             text-zinc-500 uppercase tracking-widest
                             mb-4 flex items-center gap-2">
@@ -1174,7 +1174,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                             focus:border-primary
                                             focus:ring-2
                                             focus:ring-primary/20
-                                            text-dark dark:text-white
+                                            text-on-surface
                                             placeholder-zinc-400
                                             resize-none transition-all
                                             ${isDailyLocked
@@ -1207,8 +1207,8 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                     backdrop-blur-sm z-[100] overflow-y-auto">
                     <div className="min-h-screen flex items-center
                         justify-center p-4">
-                        <Card className="w-full max-w-5xl bg-white
-                            dark:bg-[#16162A] border border-zinc-200
+                        <Card className="w-full max-w-5xl bg-surface
+                            border border-zinc-200
                             dark:border-white/10">
                             {/* Header */}
                             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between
@@ -1216,7 +1216,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                 dark:border-white/5 gap-4">
                                 <div>
                                     <h3 className="text-lg font-black
-                                        text-dark dark:text-white
+                                        text-on-surface
                                         uppercase tracking-widest">
                                         Checklist History
                                     </h3>
@@ -1273,11 +1273,11 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                             px-2 sm:px-4 py-2 rounded-xl
                                             text-[10px] sm:text-xs font-black
                                             bg-zinc-100
-                                            dark:bg-white/10
+                                            dark:bg-surface/10
                                             text-zinc-600
                                             dark:text-zinc-400
                                             hover:bg-zinc-200
-                                            dark:hover:bg-white/20
+                                            dark:hover:bg-surface/20
                                             transition-colors flex-1 sm:flex-initial justify-center"
                                     >
                                         <ArrowLeft size={14} />
@@ -1306,14 +1306,14 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                             )
                                         }
                                         className="w-full p-2 text-sm
-                                            bg-white dark:bg-black/40
+                                            bg-surface dark:bg-black/40
                                             border border-zinc-200
                                             dark:border-white/10
                                             rounded-xl outline-none
                                             focus:border-primary
                                             focus:ring-2
                                             focus:ring-primary/20
-                                            text-dark dark:text-white"
+                                            text-on-surface"
                                     />
                                 </div>
                                 <div>
@@ -1331,20 +1331,20 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                             )
                                         }
                                         className="w-full p-2 text-sm
-                                            bg-white dark:bg-black/40
+                                            bg-surface dark:bg-black/40
                                             border border-zinc-200
                                             dark:border-white/10
                                             rounded-xl outline-none
                                             focus:border-primary
                                             focus:ring-2
                                             focus:ring-primary/20
-                                            text-dark dark:text-white"
+                                            text-on-surface"
                                     />
                                 </div>
                             </div>
 
                             {/* Tab Switcher */}
-                            <div className="flex gap-2 mb-6">
+                            <div className="flex gap-2 mb-6 flex-wrap">
                                 <button
                                     onClick={() =>
                                         setHistoryTab('attendance')
@@ -1354,7 +1354,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                         tracking-widest transition-all
                                         ${historyTab === 'attendance'
                                             ? 'bg-primary text-white'
-                                            : 'bg-zinc-100 dark:bg-white/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-white/20'
+                                            : 'bg-zinc-100 dark:bg-surface/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-surface/20'
                                         }`}
                                 >
                                     Attendance
@@ -1368,7 +1368,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                         tracking-widest transition-all
                                         ${historyTab === 'remarks'
                                             ? 'bg-primary text-white'
-                                            : 'bg-zinc-100 dark:bg-white/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-white/20'
+                                            : 'bg-zinc-100 dark:bg-surface/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-surface/20'
                                         }`}
                                 >
                                     Remarks
@@ -1382,7 +1382,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                         tracking-widest transition-all
                                         ${historyTab === 'session'
                                             ? 'bg-primary text-white'
-                                            : 'bg-zinc-100 dark:bg-white/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-white/20'
+                                            : 'bg-zinc-100 dark:bg-surface/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-surface/20'
                                         }`}
                                 >
                                     Session Remarks
@@ -1392,7 +1392,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                             {/* Data Grid Table */}
                             <div className="mt-6">
                                 {historyLoading ? (
-                                    <div className="bg-white dark:bg-[#16162A] rounded-2xl p-12 text-center border border-zinc-200 dark:border-white/10 shadow-sm">
+                                    <div className="bg-surface rounded-2xl p-12 text-center border border-outline/20 shadow-sm">
                                         <div className="inline-block animate-spin mb-3">
                                             <Clock4 size={24} className="text-primary" />
                                         </div>
@@ -1402,18 +1402,18 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                     </div>
                                 ) : historyTab === 'session' ? (
                                     // Session Remarks View - show each meal session with remarks
-                                    <div className="bg-white dark:bg-[#16162A] rounded-2xl border border-zinc-200 dark:border-white/10 shadow-sm overflow-hidden">
-                                        <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0 max-h-[65vh] ">
+                                    <div className="bg-surface rounded-2xl border border-outline/20 shadow-sm overflow-hidden w-full">
+                                        <div className="overflow-x-auto max-h-[65vh] w-full">
                                             <table className="w-full text-sm border-collapse">
                                                 <thead className="sticky top-0 z-20">
                                                     <tr className="bg-gradient-to-r from-zinc-50 to-zinc-100 dark:from-white/5 dark:to-white/10 border-b-2 border-zinc-200 dark:border-white/20">
-                                                        <th className="text-left px-5 py-4 font-black text-xs uppercase tracking-wider text-zinc-700 dark:text-zinc-200 min-w-[150px] border-r-2 border-zinc-300 dark:border-white/20 sticky left-0 z-30 bg-zinc-50 dark:bg-white/5">
+                                                        <th className="text-left px-5 py-4 font-black text-xs uppercase tracking-wider text-zinc-700 dark:text-zinc-200 min-w-[150px] border-r-2 border-zinc-300 dark:border-white/20 sticky left-0 z-30 bg-zinc-50 dark:bg-surface/5">
                                                             📅 Date
                                                         </th>
-                                                        <th className="text-center px-4 py-4 font-black text-xs uppercase tracking-wider text-zinc-700 dark:text-zinc-200 min-w-[80px] bg-blue-50 dark:bg-blue-500/10 border-r border-zinc-200 dark:border-white/10">
+                                                        <th className="text-center px-4 py-4 font-black text-xs uppercase tracking-wider text-zinc-700 dark:text-zinc-200 min-w-[80px] bg-blue-50 dark:bg-blue-500/10 border-r border-outline/20">
                                                             Session
                                                         </th>
-                                                        <th className="text-left px-5 py-4 font-black text-xs uppercase tracking-wider text-zinc-600 dark:text-zinc-300 bg-zinc-50 dark:bg-white/5">
+                                                        <th className="text-left px-5 py-4 font-black text-xs uppercase tracking-wider text-zinc-600 dark:text-zinc-300 bg-zinc-50 dark:bg-surface/5">
                                                             Remarks
                                                         </th>
                                                     </tr>
@@ -1428,10 +1428,10 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                         // If no remarks for this date, show single row with dashes
                                                         if (remarksForDate.length === 0) {
                                                             return (
-                                                                <tr key={date} className={`border-b border-zinc-100 dark:border-white/5 ${
+                                                                <tr key={date} className={`border-b border-outline/10 ${
                                                                     dateIdx % 2 === 0 
-                                                                        ? 'bg-white dark:bg-[#16162A]' 
-                                                                        : 'bg-zinc-50/40 dark:bg-white/[0.02]'
+                                                                        ? 'bg-surface' 
+                                                                        : 'bg-zinc-50/40 dark:bg-surface/[0.02]'
                                                                 } hover:bg-blue-50 dark:hover:bg-blue-500/10`}>
                                                                     <td className="px-5 py-4 font-bold border-r-2 border-zinc-300 dark:border-white/20 sticky left-0 z-10 bg-inherit min-w-[150px]">
                                                                         <div className="text-xs font-black text-zinc-500 dark:text-zinc-400 uppercase">
@@ -1453,10 +1453,10 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                         
                                                         // Show multiple rows - one per meal with remarks
                                                         return remarksForDate.map((meal, mealIdx) => (
-                                                            <tr key={`${date}-${meal}`} className={`border-b border-zinc-100 dark:border-white/5 ${
+                                                            <tr key={`${date}-${meal}`} className={`border-b border-outline/10 ${
                                                                 (dateIdx * 3 + mealIdx) % 2 === 0 
-                                                                    ? 'bg-white dark:bg-[#16162A]' 
-                                                                    : 'bg-zinc-50/40 dark:bg-white/[0.02]'
+                                                                    ? 'bg-surface' 
+                                                                    : 'bg-zinc-50/40 dark:bg-surface/[0.02]'
                                                             } hover:bg-blue-50 dark:hover:bg-blue-500/10`}>
                                                                 {mealIdx === 0 && (
                                                                     <td rowSpan={remarksForDate.length} className="px-5 py-4 font-bold border-r-2 border-zinc-300 dark:border-white/20 sticky left-0 z-10 bg-inherit min-w-[150px]">
@@ -1488,7 +1488,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                         </div>
                                     </div>
                                 ) : historyData.length === 0 ? (
-                                    <div className="bg-white dark:bg-[#16162A] rounded-2xl p-12 text-center border border-zinc-200 dark:border-white/10 shadow-sm">
+                                    <div className="bg-surface rounded-2xl p-12 text-center border border-outline/20 shadow-sm">
                                         <ClipboardList size={32} className="text-zinc-300 dark:text-zinc-600 mx-auto mb-3" />
                                         <p className="text-zinc-500 dark:text-zinc-400 font-medium">
                                             No submissions found for the selected date range
@@ -1498,29 +1498,29 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                         </p>
                                     </div>
                                 ) : (
-                                    <div className="bg-white dark:bg-[#16162A] rounded-2xl border border-zinc-200 dark:border-white/10 shadow-sm overflow-hidden">
-                                        <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0 max-h-[65vh]">
+                                    <div className="bg-surface rounded-2xl border border-outline/20 shadow-sm overflow-hidden w-full">
+                                        <div className="overflow-x-auto max-h-[65vh] w-full">
                                             <table className="w-full text-sm border-collapse">
                                                 {/* Header 1: Item IDs */}
                                                 <thead className="sticky top-0 z-20">
                                                     <tr className="bg-gradient-to-r from-zinc-50 to-zinc-100 dark:from-white/5 dark:to-white/10 border-b border-zinc-200 dark:border-white/20">
-                                                        <th className="text-left px-5 py-3 font-black text-xs uppercase tracking-wider text-zinc-700 dark:text-zinc-200 border-r-2 border-zinc-300 dark:border-white/20 sticky left-0 z-30 bg-zinc-50 dark:bg-white/5 min-w-[100px]">
+                                                        <th className="text-left px-5 py-3 font-black text-xs uppercase tracking-wider text-zinc-700 dark:text-zinc-200 border-r-2 border-zinc-300 dark:border-white/20 sticky left-0 z-30 bg-zinc-50 dark:bg-surface/5 min-w-[100px]">
                                                             📅 Date
                                                         </th>
                                                         {checklist?.daily?.map(item => (
-                                                            <th key={item.id} colSpan="3" className="text-center px-3 py-3 font-black text-xs uppercase tracking-wider text-zinc-700 dark:text-zinc-200 bg-zinc-100 dark:bg-white/10 border-l border-r border-zinc-200 dark:border-white/20">
+                                                            <th key={item.id} colSpan="3" className="text-center px-3 py-3 font-black text-xs uppercase tracking-wider text-zinc-700 dark:text-zinc-200 bg-zinc-100 dark:bg-surface/10 border-l border-r border-zinc-200 dark:border-white/20">
                                                                 {item.id}
                                                             </th>
                                                         ))}
                                                     </tr>
                                                     {/* Header 2: Meal Types (B, L, D) */}
-                                                    <tr className="bg-zinc-50 dark:bg-white/5 border-b-2 border-zinc-200 dark:border-white/20">
-                                                        <th className="text-left px-5 py-2 font-black text-xs text-zinc-500 dark:text-zinc-400 border-r-2 border-zinc-300 dark:border-white/20 sticky left-0 z-30 bg-zinc-50 dark:bg-white/5"></th>
+                                                    <tr className="bg-zinc-50 dark:bg-surface/5 border-b-2 border-zinc-200 dark:border-white/20">
+                                                        <th className="text-left px-5 py-2 font-black text-xs text-zinc-500 dark:text-zinc-400 border-r-2 border-zinc-300 dark:border-white/20 sticky left-0 z-30 bg-zinc-50 dark:bg-surface/5"></th>
                                                         {checklist?.daily?.map(item => (
                                                             <React.Fragment key={`${item.id}-meals`}>
-                                                                <th className="text-center px-2 py-2 font-bold text-xs text-zinc-600 dark:text-zinc-300 bg-blue-50 dark:bg-blue-500/10 border-r border-zinc-200 dark:border-white/10">B</th>
-                                                                <th className="text-center px-2 py-2 font-bold text-xs text-zinc-600 dark:text-zinc-300 bg-green-50 dark:bg-green-500/10 border-r border-zinc-200 dark:border-white/10">L</th>
-                                                                <th className="text-center px-2 py-2 font-bold text-xs text-zinc-600 dark:text-zinc-300 bg-orange-50 dark:bg-orange-500/10 border-r border-zinc-200 dark:border-white/10">D</th>
+                                                                <th className="text-center px-2 py-2 font-bold text-xs text-zinc-600 dark:text-zinc-300 bg-blue-50 dark:bg-blue-500/10 border-r border-outline/20">B</th>
+                                                                <th className="text-center px-2 py-2 font-bold text-xs text-zinc-600 dark:text-zinc-300 bg-green-50 dark:bg-green-500/10 border-r border-outline/20">L</th>
+                                                                <th className="text-center px-2 py-2 font-bold text-xs text-zinc-600 dark:text-zinc-300 bg-orange-50 dark:bg-orange-500/10 border-r border-outline/20">D</th>
                                                             </React.Fragment>
                                                         ))}
                                                     </tr>
@@ -1528,10 +1528,10 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                 {/* Table Body: Dates as Rows */}
                                                 <tbody>
                                                     {historyDates.map((date, dateIdx) => (
-                                                        <tr key={date} className={`border-b border-zinc-100 dark:border-white/5 ${
+                                                        <tr key={date} className={`border-b border-outline/10 ${
                                                             dateIdx % 2 === 0 
-                                                                ? 'bg-white dark:bg-[#16162A]' 
-                                                                : 'bg-zinc-50/40 dark:bg-white/[0.02]'
+                                                                ? 'bg-surface' 
+                                                                : 'bg-zinc-50/40 dark:bg-surface/[0.02]'
                                                         } hover:bg-blue-50 dark:hover:bg-blue-500/10`}>
                                                             {/* Date Column */}
                                                             <td className="px-5 py-3 font-bold border-r-2 border-zinc-300 dark:border-white/20 sticky left-0 z-10 bg-inherit min-w-[100px]">
@@ -1566,7 +1566,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                                                         {meals.map(meal => {
                                                                             const data = mealStatuses[meal];
                                                                             return (
-                                                                                <td key={`${item.id}-${meal}-${date}`} className={`px-2 py-3 text-center border-r border-zinc-100 dark:border-white/5 align-middle ${
+                                                                                <td key={`${item.id}-${meal}-${date}`} className={`px-2 py-3 text-center border-r border-outline/10 align-middle ${
                                                                                     meal === 'Breakfast' ? 'bg-blue-50 dark:bg-blue-500/5' :
                                                                                     meal === 'Lunch' ? 'bg-green-50 dark:bg-green-500/5' :
                                                                                     'bg-orange-50 dark:bg-orange-500/5'

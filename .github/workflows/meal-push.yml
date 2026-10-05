@@ -1,0 +1,49 @@
+name: Meal Time Push Notifications
+
+on:
+  schedule:
+    # Times in UTC (IST is UTC + 5:30):
+    # 02:00 UTC = 07:30 AM IST (Breakfast)
+    - cron: '0 2 * * *'
+    # 07:00 UTC = 12:30 PM IST (Lunch)
+    - cron: '0 7 * * *'
+    # 11:15 UTC = 04:45 PM IST (Snacks)
+    - cron: '15 11 * * *'
+    # 13:45 UTC = 07:15 PM IST (Dinner)
+    - cron: '45 13 * * *'
+
+  # Allows manual 1-click test from GitHub Actions tab
+  workflow_dispatch:
+    inputs:
+      meal:
+        description: 'Meal to send notification for'
+        required: false
+        default: 'Lunch'
+        type: choice
+        options:
+          - Breakfast
+          - Lunch
+          - Snacks
+          - Dinner
+
+jobs:
+  send-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Dependencies
+        run: npm install firebase-admin
+
+      - name: Send Meal Push Notification
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          MEAL_NAME: ${{ inputs.meal }}
+        run: node scripts/sendMealPush.js

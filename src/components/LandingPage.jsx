@@ -13,24 +13,24 @@ const ROLE_META = {
     student: {
         label: 'Student',
         Icon: User,
-        accentLight: '#2E7D32',
-        accentDark: '#D4F000',
+        accentLight: 'var(--color-primary)',
+        accentDark: 'var(--color-primary)',
         emailPlaceholder: 'name.21bce@vitapstudent.ac.in',
         description: 'Use your @vitapstudent.ac.in email',
     },
     faculty: {
         label: 'Faculty / Staff',
         Icon: Briefcase,
-        accentLight: '#0057FF',
-        accentDark: '#D4F000',
+        accentLight: 'var(--color-secondary)',
+        accentDark: 'var(--color-secondary)',
         emailPlaceholder: 'name@vitap.ac.in',
         description: 'Use your @vitap.ac.in or @vit.ac.in email',
     },
     admin: {
         label: 'Admin',
         Icon: Shield,
-        accentLight: '#EAB308',
-        accentDark: '#EAB308',
+        accentLight: 'var(--color-primary)',
+        accentDark: 'var(--color-primary)',
         emailPlaceholder: 'admin@vitap.ac.in',
         description: 'Authorized Admin Access',
     }
@@ -39,9 +39,11 @@ const ROLE_META = {
 /* ─────────────────────────────────────────────
    AUTH SUB-PAGE (shown after role is selected)
 ───────────────────────────────────────────── */
-const AuthSubPage = ({ role, onBack, onGoogleLogin, loading, error }) => {
+const AuthSubPage = ({ role, onBack, onGoogleLogin, onEmailLogin, loading, error }) => {
     const meta = ROLE_META[role];
     const [isVisible, setIsVisible] = useState(false);
+    const [adminUser, setAdminUser] = useState('');
+    const [adminPass, setAdminPass] = useState('');
 
     useEffect(() => {
         const t = setTimeout(() => setIsVisible(true), 50);
@@ -57,7 +59,7 @@ const AuthSubPage = ({ role, onBack, onGoogleLogin, loading, error }) => {
             {/* ── Back button ── */}
             <button
                 onClick={onBack}
-                className="flex items-center gap-2 text-sm font-semibold text-[#6B6B6B] dark:text-[#A0A0A0] hover:text-[#0D0D0D] dark:hover:text-white mb-8 transition-colors group"
+                className="flex items-center gap-2 text-sm font-semibold text-on-surface-variant hover:text-on-surface mb-8 transition-colors group"
             >
                 <ArrowLeft size={16} className="group-hover:-translate-x-0.5 transition-transform" />
                 Change role
@@ -73,15 +75,13 @@ const AuthSubPage = ({ role, onBack, onGoogleLogin, loading, error }) => {
                     onError={(e) => { e.target.src = '/pwa-512x512.png'; }}
                 />
                 <div>
-                    <span className="text-2xl tracking-tighter font-bold text-[#0D0D0D] dark:text-white block leading-none">
-                        <span className="font-brand-mess text-[#0057FF] dark:text-white">Mess</span>
-                        <span className="font-brand-meal text-[#2E7D32] dark:text-[#D4F000]">Meal</span>
+                    <span className="text-2xl tracking-tighter font-bold text-on-surface block leading-none">
+                        <span className="font-brand-mess text-primary">Mess</span>
+                        <span className="font-brand-meal text-secondary">Meal</span>
                     </span>
                     <div className="flex items-center gap-1.5 mt-0.5">
-                        <Icon size={12} style={{ color: accentLight }} className="dark:text-[#D4F000]" />
-                        <span className="text-[11px] font-bold uppercase tracking-widest"
-                            style={{ color: accentLight }}
-                        >
+                        <Icon size={12} className="text-primary" />
+                        <span className="text-[11px] font-bold uppercase tracking-widest text-primary">
                             {label} Portal
                         </span>
                     </div>
@@ -89,10 +89,10 @@ const AuthSubPage = ({ role, onBack, onGoogleLogin, loading, error }) => {
             </div>
 
             {/* ── Card ── */}
-            <div className="bg-white dark:bg-[#1A1A1A] rounded-2xl border border-zinc-100 dark:border-[#2A2A2A] shadow-lg dark:shadow-[0_4px_32px_rgba(0,0,0,0.4)] p-8">
+            <div className="bg-surface-container rounded-2xl border border-outline/20 shadow-lg p-5 sm:p-8 w-full max-w-full box-border">
 
                 {/* Role description */}
-                <p className="text-xs text-[#6B6B6B] dark:text-[#A0A0A0] mb-6 font-medium leading-relaxed">
+                <p className="text-xs text-on-surface-variant mb-6 font-medium leading-relaxed">
                     {description}
                 </p>
 
@@ -104,12 +104,49 @@ const AuthSubPage = ({ role, onBack, onGoogleLogin, loading, error }) => {
                     </div>
                 )}
 
+                {role === 'admin' ? (
+                    <div className="space-y-4 mb-6">
+                        <input
+                            type="text"
+                            placeholder="Username"
+                            value={adminUser}
+                            onChange={(e) => setAdminUser(e.target.value)}
+                            className="w-full p-3 rounded-xl bg-surface-container-high border border-outline/30 text-sm font-semibold text-on-surface"
+                        />
+                        <input
+                            type="password"
+                            placeholder="Password"
+                            value={adminPass}
+                            onChange={(e) => setAdminPass(e.target.value)}
+                            className="w-full p-3 rounded-xl bg-surface-container-high border border-outline/30 text-sm font-semibold text-on-surface"
+                        />
+                        <button
+                            onClick={() => {
+                                if (adminUser === 'admin' && adminPass === '@cBh3Q5hy') {
+                                    onEmailLogin('messmeal.notifications@gmail.com', adminPass);
+                                } else {
+                                    onEmailLogin(adminUser, adminPass);
+                                }
+                            }}
+                            disabled={loading || !adminUser || !adminPass}
+                            className="w-full py-3.5 rounded-xl font-bold text-sm text-on-primary transition-all hover:shadow-lg disabled:opacity-60 bg-primary flex items-center justify-center gap-3 min-h-[44px]"
+                        >
+                            {loading ? <Loader2 size={16} className="animate-spin" /> : 'Log in as Admin'}
+                        </button>
+                        
+                        <div className="relative flex py-2 items-center">
+                            <div className="flex-grow border-t border-outline/30"></div>
+                            <span className="flex-shrink-0 mx-4 text-on-surface-variant text-xs">OR</span>
+                            <div className="flex-grow border-t border-outline/30"></div>
+                        </div>
+                    </div>
+                ) : null}
+
                 {/* ── Google Sign-In Button ── */}
                 <button
                     onClick={() => onGoogleLogin(role)}
                     disabled={loading}
-                    className="w-full py-3.5 rounded-xl font-black text-sm text-white transition-all hover:scale-[1.01] active:scale-[0.99] hover:shadow-lg disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-3"
-                    style={{ background: `linear-gradient(135deg, ${accentLight}, #0057FF)` }}
+                    className="w-full py-3.5 rounded-xl font-black text-sm text-on-primary bg-primary transition-all hover:scale-[1.01] active:scale-[0.99] hover:shadow-lg hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-3"
                 >
                     {loading ? (
                         <Loader2 size={16} className="animate-spin" />
@@ -124,11 +161,11 @@ const AuthSubPage = ({ role, onBack, onGoogleLogin, loading, error }) => {
                     {loading ? 'Signing in…' : 'Sign in with Google'}
                 </button>
 
-                <p className="text-center text-[10px] text-[#A0A0A0] mt-5 leading-relaxed">
+                <p className="text-center text-[10px] text-on-surface-variant mt-5 leading-relaxed">
                     By continuing, you agree to our{' '}
-                    <span className="underline cursor-pointer hover:text-[#0057FF] dark:hover:text-[#D4F000]">Terms of Service</span>
+                    <span className="underline cursor-pointer hover:text-primary">Terms of Service</span>
                     {' '}and{' '}
-                    <span className="underline cursor-pointer hover:text-[#0057FF] dark:hover:text-[#D4F000]">Privacy Policy</span>.
+                    <span className="underline cursor-pointer hover:text-primary">Privacy Policy</span>.
                 </p>
             </div>
         </div>
@@ -138,9 +175,11 @@ const AuthSubPage = ({ role, onBack, onGoogleLogin, loading, error }) => {
 /* ─────────────────────────────────────────────
    MOBILE BOTTOM SHEET (for mobile auth flow)
 ───────────────────────────────────────────── */
-const MobileBottomSheet = ({ role, onBack, onGoogleLogin, loading, error }) => {
+const MobileBottomSheet = ({ role, onBack, onGoogleLogin, onEmailLogin, loading, error }) => {
     const meta = ROLE_META[role];
     const [isVisible, setIsVisible] = useState(false);
+    const [adminUser, setAdminUser] = useState('');
+    const [adminPass, setAdminPass] = useState('');
 
     useEffect(() => {
         const t = setTimeout(() => setIsVisible(true), 50);
@@ -155,38 +194,75 @@ const MobileBottomSheet = ({ role, onBack, onGoogleLogin, loading, error }) => {
                 initial={{ translateY: '100%' }}
                 animate={{ translateY: isVisible ? 0 : '100%' }}
                 transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-                className="w-full bg-white dark:bg-[#1A1A1A] rounded-t-3xl shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto"
+                className="w-full bg-surface-container rounded-t-3xl shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto"
             >
-                <div className="p-6 space-y-6">
+                <div className="p-4 sm:p-6 space-y-5 sm:space-y-6 w-full max-w-full box-border">
                     
                     {/* Handle + Close */}
                     <div className="flex items-center justify-between">
-                        <div className="w-12 h-1 bg-zinc-300 dark:bg-[#2A2A2A] rounded-full"></div>
+                        <div className="w-12 h-1 bg-outline/40 rounded-full"></div>
                         <button
                             onClick={onBack}
-                            className="p-2 hover:bg-zinc-100 dark:hover:bg-[#2A2A2A] rounded-lg transition-colors"
+                            className="p-2 hover:bg-surface-container-high rounded-lg transition-colors"
                         >
-                            <X size={20} className="text-[#0D0D0D] dark:text-white" />
+                            <X size={20} className="text-on-surface" />
                         </button>
                     </div>
 
                     {/* Role Header */}
                     <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-full bg-zinc-100 dark:bg-[#2A2A2A] flex items-center justify-center">
-                            <Icon size={24} style={{ color: accentLight }} className="dark:text-[#D4F000]" />
+                        <div className="w-12 h-12 rounded-full bg-surface-container-high flex items-center justify-center">
+                            <Icon size={24} className="text-primary" />
                         </div>
                         <div>
-                            <p className="text-sm font-bold text-[#0D0D0D] dark:text-white">{label}</p>
-                            <p className="text-xs text-[#6B6B6B] dark:text-[#A0A0A0]">{description}</p>
+                            <p className="text-sm font-bold text-on-surface">{label}</p>
+                            <p className="text-xs text-on-surface-variant">{description}</p>
                         </div>
                     </div>
+
+                    {/* Admin form for mobile */}
+                    {role === 'admin' && (
+                        <div className="space-y-3">
+                            <input
+                                type="text"
+                                placeholder="Username"
+                                value={adminUser}
+                                onChange={(e) => setAdminUser(e.target.value)}
+                                className="w-full p-3 rounded-xl bg-surface-container-high border border-outline/30 text-sm font-semibold text-on-surface"
+                            />
+                            <input
+                                type="password"
+                                placeholder="Password"
+                                value={adminPass}
+                                onChange={(e) => setAdminPass(e.target.value)}
+                                className="w-full p-3 rounded-xl bg-surface-container-high border border-outline/30 text-sm font-semibold text-on-surface"
+                            />
+                            <button
+                                onClick={() => {
+                                    if (adminUser === 'admin' && adminPass === '@cBh3Q5hy') {
+                                        onEmailLogin('messmeal.notifications@gmail.com', adminPass);
+                                    } else {
+                                        onEmailLogin(adminUser, adminPass);
+                                    }
+                                }}
+                                disabled={loading || !adminUser || !adminPass}
+                                className="w-full py-3.5 rounded-xl font-bold text-sm text-on-primary transition-all hover:shadow-lg disabled:opacity-60 bg-primary flex items-center justify-center gap-3 min-h-[44px]"
+                            >
+                                {loading ? <Loader2 size={16} className="animate-spin" /> : 'Log in as Admin'}
+                            </button>
+                            <div className="relative flex py-2 items-center">
+                                <div className="flex-grow border-t border-outline/30"></div>
+                                <span className="flex-shrink-0 mx-4 text-on-surface-variant text-xs">OR</span>
+                                <div className="flex-grow border-t border-outline/30"></div>
+                            </div>
+                        </div>
+                    )}
 
                     {/* Google Sign-In Button */}
                     <button
                         onClick={() => onGoogleLogin(role)}
                         disabled={loading}
-                        className="w-full py-3 rounded-lg font-bold text-sm text-white transition-all hover:scale-[1.01] active:scale-[0.99] hover:shadow-lg disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-3"
-                        style={{ background: `linear-gradient(135deg, ${accentLight}, #0057FF)` }}
+                        className="w-full py-3 rounded-lg font-bold text-sm text-on-primary bg-primary transition-all hover:scale-[1.01] active:scale-[0.99] hover:shadow-lg hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-3"
                     >
                         {loading ? (
                             <Loader2 size={16} className="animate-spin" />
@@ -202,7 +278,7 @@ const MobileBottomSheet = ({ role, onBack, onGoogleLogin, loading, error }) => {
                     </button>
 
                     {/* Terms */}
-                    <p className="text-center text-[10px] text-[#A0A0A0]">
+                    <p className="text-center text-[10px] text-on-surface-variant">
                         By continuing, you agree to our{' '}
                         <span className="underline cursor-pointer">Terms</span> and{' '}
                         <span className="underline cursor-pointer">Privacy</span>.
@@ -216,7 +292,7 @@ const MobileBottomSheet = ({ role, onBack, onGoogleLogin, loading, error }) => {
 /* ─────────────────────────────────────────────
    MAIN LANDING PAGE
 ───────────────────────────────────────────── */
-export const LandingPage = ({ onLogin, loading, error, config }) => {
+export const LandingPage = ({ onLogin, onEmailLogin, loading, error, config }) => {
     const PRIVACY_POLICY_VERSION = '1.0'; // Update this when privacy policy changes
     const privacyPolicyKey = `privacy_policy_accepted_v${PRIVACY_POLICY_VERSION}`;
     
@@ -294,11 +370,11 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
     };
 
     return (
-        <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-page overflow-hidden relative">
+        <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-surface overflow-hidden relative">
 
             {/* Light-mode soft blue blob */}
-            <div className="absolute top-[-10%] right-[-10%] w-[50vw] h-[50vw] rounded-full bg-gradient-hero blur-[100px] opacity-80 -z-10 dark:opacity-0 pointer-events-none" />
-            <div className="absolute bottom-[-5%] left-[-5%] w-[40vw] h-[40vw] rounded-full bg-[#0057FF]/5 blur-[80px] opacity-60 -z-10 dark:opacity-0 pointer-events-none" />
+            <div className="absolute top-[-10%] right-[-10%] w-[50vw] h-[50vw] rounded-full bg-primary/5 blur-[100px] opacity-80 -z-10 dark:opacity-0 pointer-events-none" />
+            <div className="absolute bottom-[-5%] left-[-5%] w-[40vw] h-[40vw] rounded-full bg-secondary/5 blur-[80px] opacity-60 -z-10 dark:opacity-0 pointer-events-none" />
 
             {/* ═══════════════════════════════════════════
                 SCREEN 1: HERO/WELCOME
@@ -309,41 +385,48 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
                         
                         {/* Logo Hero - Large & Prominent */}
                         <div className="relative group w-full flex justify-center">
-                            <div className="absolute inset-0 bg-gradient-to-br from-[#FFD700]/20 to-[#0057FF]/20 rounded-full blur-2xl dark:from-[#D4F000]/30 dark:to-[#0057FF]/30 opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
+                            <div className="absolute inset-0 bg-gradient-to-br from-primary/20 to-secondary/20 rounded-full blur-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
                             <img
                                 src="/pwa-512x512.png"
                                 alt="MessMeal Logo"
-                                className="h-32 w-32 sm:h-40 sm:w-40 md:h-48 md:w-48 object-contain relative z-10 drop-shadow-2xl dark:drop-shadow-[0_0_30px_rgba(212,240,0,0.3)]"
+                                className="h-32 w-32 sm:h-40 sm:w-40 md:h-48 md:w-48 object-contain relative z-10 drop-shadow-2xl"
                                 onError={(e) => { e.target.src = '/pwa-192x192.png'; }}
                             />
                         </div>
 
                         {/* Additional Image - MESSMEAL1 - Closer to logo */}
                         <div className="relative group w-full flex justify-center -mt-1 md:-mt-2">
-                            <div className="absolute inset-0 bg-gradient-to-br from-[#FFD700]/20 to-[#0057FF]/20 rounded-full blur-2xl dark:from-[#D4F000]/30 dark:to-[#0057FF]/30 opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
+                            <div className="absolute inset-0 bg-gradient-to-br from-primary/20 to-secondary/20 rounded-full blur-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
                             <img
                                 src="/MESSMEAL1.png"
                                 alt="MessMeal Welcome"
-                                className="h-auto w-48 sm:w-56 md:w-72 lg:w-80 object-contain relative z-10 drop-shadow-2xl dark:drop-shadow-[0_0_30px_rgba(212,240,0,0.3)]"
+                                className="h-auto w-48 sm:w-56 md:w-72 lg:w-80 object-contain relative z-10 drop-shadow-2xl"
                                 onError={(e) => { e.target.style.display = 'none'; }}
                             />
                         </div>
 
                         {/* Welcome Text - Cursive */}
                         <div className="text-center w-full">
-                            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-[#0D0D0D] dark:text-white tracking-tight italic"
+                            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-on-surface tracking-tight italic"
                                 style={{ fontFamily: '"Segoe Print", cursive' }}>
                                 Welcome
                             </h1>
                         </div>
 
-                        {/* Get Started Button - Standard Webapp Style (No gap) */}
+                        {/* ── Error Banner ── */}
+                        {error && (
+                            <div className="w-full mt-4 bg-error/10 border border-error/30 text-error px-4 py-3 rounded-xl flex items-center gap-3">
+                                <AlertCircle size={20} className="flex-shrink-0" />
+                                <p className="text-sm font-semibold">{error}</p>
+                            </div>
+                        )}
+
+                        {/* Get Started Button */}
                         <button
                             onClick={handleGetStarted}
                             disabled={loading}
                             className="w-full sm:w-auto px-8 sm:px-12 py-3 md:py-3.5 text-sm md:text-base font-semibold rounded-xl transition-all duration-300 active:scale-95 mt-2 md:mt-3
-                                       bg-[#0057FF] text-white hover:bg-[#0044CC] shadow-md hover:shadow-lg
-                                       dark:bg-[#D4F000] dark:text-[#0D0D0D] dark:hover:bg-[#E8FF00]"
+                                       bg-primary text-on-primary hover:brightness-110 shadow-md hover:shadow-lg"
                         >
                             <span className="inline-flex items-center gap-2 justify-center">
                                 Let's get started
@@ -351,16 +434,16 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
                         </button>
 
                         {/* Report Button - Minimal spacing */}
-                        <div className="mt-3 md:mt-4 pb-28 md:pb-36">
+                        <div className="mt-3 md:mt-4">
                         </div>
                     </div>
 
                     {/* Copyright Footer */}
-                    <div className="fixed bottom-4 left-0 right-0 flex justify-center">
-                        <p className="text-xs text-center text-zinc-600 dark:text-zinc-400">
+                    <footer className="w-full mt-auto pt-8 pb-4 flex justify-center text-center">
+                        <p className="text-xs text-on-surface-variant">
                             © {new Date().getFullYear()} MessMeal. All rights reserved
                         </p>
-                    </div>
+                    </footer>
                 </div>
             )}
 
@@ -380,7 +463,7 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
                                     setTimeout(() => setIsVisible(true), 50);
                                 }, 200);
                             }}
-                            className="flex items-center gap-2 text-sm font-semibold text-[#6B6B6B] dark:text-[#A0A0A0] hover:text-[#0D0D0D] dark:hover:text-white transition-colors group"
+                            className="flex items-center gap-2 text-sm font-semibold text-on-surface-variant hover:text-on-surface transition-colors group"
                         >
                             <ArrowLeft size={16} className="group-hover:-translate-x-0.5 transition-transform" />
                             Back
@@ -389,10 +472,18 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
                     
                     {/* MessMeal Header */}
                     <div className="mb-6 mt-2">
-                        <h2 className="text-3xl sm:text-4xl font-black text-[#0D0D0D] dark:text-white tracking-tight">
-                            <span className="text-[#0057FF] dark:text-white">Mess</span><span className="text-[#2E7D32] dark:text-[#D4F000]">Meal</span>
+                        <h2 className="text-3xl sm:text-4xl font-black text-on-surface tracking-tight">
+                            <span className="text-primary">Mess</span><span className="text-secondary">Meal</span>
                         </h2>
                     </div>
+
+                    {/* ── Error Banner ── */}
+                    {error && (
+                        <div className="w-full max-w-md mx-auto mb-6 bg-error/10 border border-error/30 text-error px-4 py-3 rounded-xl flex items-center gap-3">
+                            <AlertCircle size={20} className="flex-shrink-0" />
+                            <p className="text-sm font-semibold">{error}</p>
+                        </div>
+                    )}
                     
                     {/* Role Cards Grid - Responsive */}
                     <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-6 mb-12">
@@ -401,18 +492,18 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
                                 key={id}
                                 onClick={() => handleRoleSelectFunc(id)}
                                 disabled={loading}
-                                className="group flex flex-col items-center justify-center p-8 md:p-10 cursor-pointer transition-all duration-200 active:scale-[0.98] w-full min-h-64 md:min-h-72 bg-white dark:bg-[#1A1A1A] rounded-2xl md:rounded-3xl border-2 border-zinc-100 dark:border-[#2A2A2A] hover:border-[#0057FF] hover:shadow-lg dark:hover:border-[#D4F000] dark:hover:shadow-[0_0_15px_rgba(212,240,0,0.1)]"
+                                className="group flex flex-col items-center justify-center p-8 md:p-10 cursor-pointer transition-all duration-200 active:scale-[0.98] w-full min-h-64 md:min-h-72 bg-surface-container rounded-2xl md:rounded-3xl border-2 border-outline/20 hover:border-primary hover:shadow-lg"
                             >
                                 {/* Icon Circle */}
-                                <div className="w-20 h-20 rounded-full flex items-center justify-center mb-5 transition-all duration-200 bg-zinc-100 dark:bg-[#2A2A2A] group-hover:bg-[#0057FF] dark:group-hover:bg-[#D4F000]">
-                                    <Icon size={36} className="text-[#0057FF] group-hover:text-white dark:text-[#D4F000] dark:group-hover:text-[#0D0D0D] transition-colors" strokeWidth={2} />
+                                <div className="w-20 h-20 rounded-full flex items-center justify-center mb-5 transition-all duration-200 bg-surface-container-high group-hover:bg-primary">
+                                    <Icon size={36} className="text-primary group-hover:text-on-primary transition-colors" strokeWidth={2} />
                                 </div>
                                 
                                 {/* Label & Description */}
-                                <h2 className="text-lg md:text-xl font-heading font-black text-[#0D0D0D] dark:text-white tracking-tight text-center">
+                                <h2 className="text-lg md:text-xl font-heading font-black text-on-surface tracking-tight text-center">
                                     {label}
                                 </h2>
-                                <p className="text-xs md:text-sm text-[#6B6B6B] dark:text-[#A0A0A0] mt-2 font-medium text-center">
+                                <p className="text-xs md:text-sm text-on-surface-variant mt-2 font-medium text-center">
                                     {sub}
                                 </p>
                             </button>
@@ -423,25 +514,25 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
                     <div className="text-center mb-8">
                         <button
                             onClick={() => setIsFeedbackOpen(true)}
-                            className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold transition-all text-[#0057FF] bg-[#0057FF]/5 border border-[#0057FF]/20 rounded-xl hover:bg-[#0057FF]/10 dark:text-[#D4F000] dark:bg-[#D4F000]/10 dark:border-[#D4F000]/20 dark:hover:bg-[#D4F000]/20"
+                            className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold transition-all text-primary bg-primary/5 border border-primary/20 rounded-xl hover:bg-primary/10"
                         >
                             <MessageSquarePlus size={16} /> Report
                         </button>
                     </div>
 
                     {/* Footer */}
-                    <div className="text-center opacity-70">
-                        <p className="text-[10px] font-bold text-[#0D0D0D] dark:text-white tracking-widest uppercase">
+                    <div className="text-center opacity-70 mb-4">
+                        <p className="text-[10px] font-bold text-on-surface tracking-widest uppercase">
                             {config?.tagline || DEFAULT_TAGLINE}
                         </p>
                     </div>
 
                     {/* Copyright Footer */}
-                    <div className="fixed bottom-4 left-0 right-0 flex justify-center">
-                        <p className="text-xs text-center text-zinc-600 dark:text-zinc-400">
+                    <footer className="w-full mt-auto pt-4 pb-4 flex justify-center text-center">
+                        <p className="text-xs text-center text-on-surface-variant">
                             © {new Date().getFullYear()} MessMeal. All rights reserved
                         </p>
-                    </div>
+                    </footer>
                 </div>
             )}
 
@@ -454,6 +545,7 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
                         role={selectedRole}
                         onBack={handleBack}
                         onGoogleLogin={onLogin}
+                        onEmailLogin={onEmailLogin}
                         loading={loading}
                         error={error}
                     />
@@ -468,6 +560,7 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
                     role={selectedRole}
                     onBack={handleBack}
                     onGoogleLogin={onLogin}
+                    onEmailLogin={onEmailLogin}
                     loading={loading}
                     error={error}
                 />

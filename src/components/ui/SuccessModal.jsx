@@ -33,7 +33,7 @@ export const SuccessModal = ({ isOpen, title, message, onConfirm, confirmText = 
                                     <CheckCircle2 size={48} strokeWidth={2.5} />
                                 </motion.div>
 
-                                <h3 className="text-2xl font-heading font-black text-[#0D0D0D] dark:text-white mb-3 tracking-tight">
+                                <h3 className="text-2xl font-heading font-black text-on-surface mb-3 tracking-tight">
                                     {title}
                                 </h3>
 

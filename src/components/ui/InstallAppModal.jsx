@@ -6,28 +6,30 @@ import { useInstallPrompt } from '../../lib/hooks';
 
 export const InstallAppModal = () => {
     const { isInstallable, install, dismiss } = useInstallPrompt();
-    const [isIOS, setIsIOS] = useState(false);
-    const [isStandalone, setIsStandalone] = useState(false);
+    const [isIOS, setIsIOS] = useState(() => {
+        if (typeof window === 'undefined') return false;
+        const userAgent = window.navigator.userAgent.toLowerCase();
+        const isIpad = /macintosh/i.test(userAgent) && navigator.maxTouchPoints && navigator.maxTouchPoints > 1;
+        return /iphone|ipad|ipod/.test(userAgent) || Boolean(isIpad);
+    });
+    const [isStandalone, setIsStandalone] = useState(() => {
+        if (typeof window === 'undefined') return false;
+        const mqStandAlone = '(display-mode: standalone)';
+        return Boolean(navigator.standalone || window.matchMedia(mqStandAlone).matches);
+    });
     const [showModal, setShowModal] = useState(false);
 
     useEffect(() => {
-        // Check if already installed
-        const mqStandAlone = '(display-mode: standalone)';
-        if (navigator.standalone || window.matchMedia(mqStandAlone).matches) {
-            setIsStandalone(true);
-            return;
-        }
+        // If already installed, don't show
+        if (isStandalone) return;
 
         // Check if iOS
-        const userAgent = window.navigator.userAgent.toLowerCase();
-        const isIpad = /macintosh/i.test(userAgent) && navigator.maxTouchPoints && navigator.maxTouchPoints > 1;
-        if (/iphone|ipad|ipod/.test(userAgent) || isIpad) {
-            setIsIOS(true);
-
+        if (isIOS) {
             // On iOS, we show the prompt manually if they haven't dismissed it
             const hasDismissed = localStorage.getItem('messmeal_dismissed_install');
             if (!hasDismissed) {
-                setTimeout(() => setShowModal(true), 3000); // Show after 3s delay
+                const timer = setTimeout(() => setShowModal(true), 3000); // Show after 3s delay
+                return () => clearTimeout(timer);
             }
             return;
         }
@@ -67,16 +69,16 @@ export const InstallAppModal = () => {
                 onClick={handleDismiss}
             />
 
-            <Card className="relative w-full max-w-md p-6 bg-zinc-950 border border-white/10 shadow-2xl animate-fade-in-up">
+            <Card className="relative w-full max-w-md p-6 bg-surface border border-outline/30 text-on-surface shadow-2xl max-h-[90vh] overflow-y-auto animate-fade-in-up">
                 <button
                     onClick={handleDismiss}
-                    className="absolute top-4 right-4 text-zinc-500 hover:text-white bg-zinc-900 hover:bg-zinc-800 p-2 rounded-full transition-colors"
+                    className="absolute top-4 right-4 text-on-surface-variant hover:text-on-surface bg-surface-container hover:bg-surface-container-high p-2 rounded-full transition-colors"
                 >
                     <X size={20} />
                 </button>
 
                 <div className="flex justify-center mb-6">
-                    <div className="w-16 h-16 bg-white border border-zinc-800 rounded-2xl flex items-center justify-center p-1 shadow-[0_0_30px_rgba(255,255,255,0.1)]">
+                    <div className="w-16 h-16 bg-surface border border-zinc-800 rounded-2xl flex items-center justify-center p-1 shadow-[0_0_30px_rgba(255,255,255,0.1)]">
                         <img src="/pwa-192x192.png" alt="MessMeal Icon" className="w-full h-full object-contain rounded-xl" />
                     </div>
                 </div>
@@ -89,21 +91,21 @@ export const InstallAppModal = () => {
                 </div>
 
                 <div className="space-y-4 mb-8">
-                    <div className="flex items-center gap-3 p-3 bg-white/5 rounded-xl border border-white/5">
+                    <div className="flex items-center gap-3 p-3 bg-surface/5 rounded-xl border border-white/5">
                         <Smartphone className="text-blue-400 shrink-0" size={20} />
                         <div>
                             <p className="text-xs font-bold text-white uppercase tracking-wider">Native Experience</p>
                             <p className="text-[10px] text-zinc-500 font-medium">Full screen, no browser bars</p>
                         </div>
                     </div>
-                    <div className="flex items-center gap-3 p-3 bg-white/5 rounded-xl border border-white/5">
+                    <div className="flex items-center gap-3 p-3 bg-surface/5 rounded-xl border border-white/5">
                         <Globe className="text-green-400 shrink-0" size={20} />
                         <div>
                             <p className="text-xs font-bold text-white uppercase tracking-wider">Offline Access</p>
                             <p className="text-[10px] text-zinc-500 font-medium">View menus without internet</p>
                         </div>
                     </div>
-                    <div className="flex items-center gap-3 p-3 bg-white/5 rounded-xl border border-white/5">
+                    <div className="flex items-center gap-3 p-3 bg-surface/5 rounded-xl border border-white/5">
                         <Bell className="text-orange-400 shrink-0" size={20} />
                         <div>
                             <p className="text-xs font-bold text-white uppercase tracking-wider">Instant Alerts</p>
@@ -125,9 +127,9 @@ export const InstallAppModal = () => {
                             onClick={handleInstallClick}
                             className="w-full py-4 text-sm font-black
                                 uppercase tracking-widest rounded-xl
-                                bg-[#0057FF] text-white
-                                hover:bg-[#0040CC]
-                                dark:bg-[#D4F000] dark:text-[#0D0D0D]
+                                bg-primary text-white
+                                hover:brightness-90
+                                dark:bg-primary dark:text-on-surface
                                 dark:hover:brightness-110
                                 flex items-center justify-center gap-2
                                 transition-all active:scale-[0.97]"

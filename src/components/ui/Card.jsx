@@ -1,18 +1,24 @@
 import React from 'react';
 
 /**
- * Card — Light: white, 16px radius, soft shadow.
- *       Dark:  #1A1A1A charcoal, 20px radius, deep shadow.
+ * Soft Modern Card Component
+ * Default 16px radius, subtle border, clean surface, responsive padding.
  */
-export const Card = ({ children, className = "" }) => (
-    <div className={[
-        // Light mode — responsive padding for mobile-first approach
-        "bg-white rounded-[2.5rem] shadow-card border-[4px] border-primary p-4 sm:p-5 md:p-8",
-        "transition-all duration-300 hover:shadow-card-md",
-        // Dark mode  
-        "dark:bg-[#1A1A1A] dark:rounded-[2.5rem] dark:shadow-card-dark dark:border-primary",
-        className,
-    ].join(' ')}>
-        {children}
-    </div>
-);
+export const Card = ({ children, className = '', hover = false, onClick }) => {
+    return (
+        <div
+            onClick={onClick}
+            className={`
+                bg-surface text-on-surface 
+                rounded-2xl border border-outline/30 
+                shadow-card p-4 sm:p-6 
+                w-full max-w-full overflow-hidden box-border
+                transition-all duration-200
+                ${hover ? 'hover:shadow-card-md hover:border-outline cursor-pointer' : ''}
+                ${className}
+            `}
+        >
+            {children}
+        </div>
+    );
+};

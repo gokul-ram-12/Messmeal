@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { collection, addDoc, query, where, onSnapshot, doc, setDoc, updateDoc, getDocs, serverTimestamp, orderBy, limit } from 'firebase/firestore';
 import { db, appId } from '../lib/firebase';
 import { Utensils, User, LogOut, Camera, Shield, MessageSquare, Star, X, CheckCircle2, AlertTriangle, Clock4, Lock as LockIcon, Megaphone, RefreshCw, FileText, Image as ImageIcon, PlusCircle, Bell, BellOff, BellRing } from 'lucide-react';
-import { scheduleMealNotifications, clearMealNotifTimers, maybeNotifyNotice, getNotifPermission, requestNotifPermission } from '../lib/notificationService';
+import { scheduleMealNotifications, clearMealNotifTimers, maybeNotifyNotice, getNotifPermission, requestNotifPermission, registerFCMToken, showLocalNotification } from '../lib/notificationService';
 import { format, getHours, getMinutes } from 'date-fns';
 import { toast } from 'react-hot-toast';
 
@@ -22,6 +22,8 @@ import { DEFAULT_MEAL_TIMINGS, MEAL_ORDER, DEFAULT_RATING_WINDOW, DEFAULT_TAGLIN
 import { UnifiedFeedbackModal } from './UnifiedFeedbackModal';
 import { CommitteeChecklist } from './CommitteeChecklist';
 import { ClipboardList } from 'lucide-react';
+import { ThemeSelector } from './ui/ThemeSelector';
+import { EmptyState } from './ui/EmptyState';
 
 const MENU_CACHE_TTL = 30 * 60 * 1000; // 30 minutes
 
@@ -198,7 +200,9 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
             const fresh = notifs.filter(n => now - n.timestamp < 24 * 60 * 60 * 1000);
             localStorage.setItem(key, JSON.stringify(fresh));
             setInAppNotifs(fresh);
-        } catch {}
+        } catch (e) {
+            void e;
+        }
     };
 
     const addNotif = (type, title, message, customId) => {
@@ -217,14 +221,26 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
     };
 
     const activeTimings = useMemo(() => {
-        // Base timings: Default -> Config Permanent
-        const base = { ...DEFAULT_MEAL_TIMINGS, ...(config?.mealTimings || {}) };
+        // Base timings: Default -> Config Permanent -> Hostel-specific Permanent
+        const hostelTimings = userData?.hostel && config?.mealTimingsByHostel?.[userData.hostel]
+            ? config.mealTimingsByHostel[userData.hostel]
+            : null;
+        const base = { ...DEFAULT_MEAL_TIMINGS, ...(config?.mealTimings || {}), ...(hostelTimings || {}) };
 
-        // Apply overrides for selectedDate
+        // Apply overrides for selectedDate and user's hostel
         const overrides = config?.timingOverrides || [];
-        const activeOverrides = overrides.filter(o =>
-            selectedDate >= o.startDate && selectedDate <= o.endDate
-        );
+        const activeOverrides = overrides.filter(o => {
+            const dateMatch = selectedDate >= o.startDate && selectedDate <= o.endDate;
+            if (!dateMatch) return false;
+            if (!o.targetHostel || o.targetHostel === 'ALL') return true;
+            if (o.targetHostel === userData?.hostel) return true;
+            if (o.targetHostel.startsWith('GROUP:')) {
+                const groupName = o.targetHostel.replace('GROUP:', '');
+                const group = config?.hostelGroups?.find(g => g.name === groupName);
+                return group?.hostels?.includes(userData?.hostel);
+            }
+            return false;
+        });
 
         const result = { ...base };
         activeOverrides.forEach(o => {
@@ -234,7 +250,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
         });
 
         return result;
-    }, [config, selectedDate]);
+    }, [config, selectedDate, userData?.hostel]);
 
     const profileCompletion = useMemo(() => {
         if (!userData) return { percent: 0, missing: [] };
@@ -466,12 +482,10 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
 
     // ── Schedule meal-time notifications whenever menu or timings change ──
     useEffect(() => {
-        const todayStr = new Date().toLocaleDateString('en-CA');
-        if (selectedDate !== todayStr) return; // Only schedule for today
         if (!menu) return;
         scheduleMealNotifications({ activeTimings, menu, notifPrefs });
         return () => clearMealNotifTimers();
-    }, [menu, activeTimings, notifPrefs, selectedDate]);
+    }, [menu, activeTimings, notifPrefs]);
 
     // 6 PM Notification Reminder for Committee
     useEffect(() => {
@@ -479,10 +493,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
         const checkTime = () => {
             const now = new Date();
             if (now.getHours() === 18 && now.getMinutes() === 0) {
-                new Notification('Committee Reminder 📋', {
-                    body: 'Time to complete your daily mess checklist!',
-                    icon: '/pwa.png'
-                });
+                showLocalNotification('Committee Reminder 📋', 'Time to complete your daily mess checklist!');
             }
         };
         const interval = setInterval(checkTime, 60000);
@@ -499,10 +510,15 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                 const result = await requestNotifPermission();
                 setSystemNotifPermission(result);
                 localStorage.setItem(`notifAsked_${user.uid}`, '1');
+                if (result === 'granted') {
+                    await registerFCMToken(user.uid);
+                }
             }, 3000);
             return () => clearTimeout(t);
+        } else if (systemNotifPermission === 'granted') {
+            registerFCMToken(user.uid);
         }
-    }, [user]);
+    }, [user, systemNotifPermission]);
 
     // Sync registration ID when userData changes
     useEffect(() => {
@@ -807,58 +823,80 @@ Keep the health tip short, practical and encouraging.`;
     }
 
     return (
-        <div className="min-h-screen w-full bg-page text-dark dark:text-white relative overflow-hidden selection:bg-primary/20">
+        <div className="min-h-screen w-full bg-page text-on-surface relative overflow-hidden selection:bg-primary/20">
 
             <OfflineIndicator />
 
             {/* ── HEADER ─────────────────────────────────────────────── */}
-            <header className="fixed top-0 left-0 right-0 z-40 bg-white dark:bg-[#0D0D0D] border-b border-[#E4E4E4] dark:border-[#2A2A2A] px-3 sm:px-4 py-2 sm:py-3 shadow-card">
+            <header className="fixed top-0 left-0 right-0 z-40 bg-surface text-on-surface border-b border-outline/20 px-3 sm:px-4 py-2 sm:py-3 shadow-card">
                 <div className="max-w-7xl mx-auto flex justify-between items-center gap-2 sm:gap-3">
                     <div className="flex items-center gap-3">
-                        <motion.img
-                            layoutId="logo"
-                            src="/pwa.png"
-                            alt="Logo"
-                            className="w-9 h-9 rounded-xl object-contain"
-                            onError={(e) => { e.target.src = '/pwa-512x512.png'; }}
-                        />
                         <div>
                             <div className="min-w-0">
-                                <h1 className="text-xl tracking-tight text-[#0D0D0D] dark:text-white leading-none">
-                                    <span className="font-brand-mess font-bold text-[#0057FF] dark:text-white">Mess</span>
-                                    <span className="font-brand-meal text-[#0057FF] dark:text-[#D4F000]">Meal</span>
+                                <h1 className="text-xl tracking-tight text-on-surface leading-none">
+                                    <span className="font-brand-mess font-bold text-primary">Mess</span>
+                                    <span className="font-brand-meal text-primary dark:text-primary">Meal</span>
                                 </h1>
-                                <p className="inline-block text-[7px] font-black uppercase tracking-[0.15em] text-[#0057FF] bg-[#0057FF]/10 px-1.5 py-0.4 rounded -mt-0.5 opacity-100 leading-none">eat on time be on time</p>
-                                <p className="text-[10px] text-[#6B6B6B] dark:text-[#A0A0A0] font-medium hidden xs:block sm:block truncate max-w-[120px] sm:max-w-none">{userData?.hostel} · {userData?.messType}</p>
+                                <p className="inline-block text-[7px] font-black uppercase tracking-[0.15em] text-primary bg-primary/10 px-1.5 py-0.4 rounded -mt-0.5 opacity-100 leading-none">eat on time be on time</p>
+                                <p className="text-[10px] text-on-surface-variant font-medium hidden xs:block sm:block truncate max-w-[120px] sm:max-w-none">{userData?.hostel} · {userData?.messType}</p>
                             </div>
                         </div>
                     </div>
+
+                    {/* Desktop Navigation Links */}
+                    <nav className="hidden md:flex items-center gap-1 bg-surface-container p-1 sm:p-1.5 rounded-full border border-outline/30 overflow-hidden box-border max-w-full flex-shrink">
+                        {[
+                            { id: 'menu', icon: Utensils, label: 'Menu' },
+                            ...((config?.foodLimits || config?.foodLimitsByHostel) ? [{ id: 'foodlimits', icon: FileText, label: 'Guidelines' }] : []),
+                            { id: 'feedback', icon: Star, label: 'Rate' },
+                            { id: 'complaints', icon: Camera, label: 'Proof' },
+                            ...(userData?.committeeRole ? [
+                                { id: 'checklists', icon: ClipboardList, label: 'Checklists' }
+                            ] : []),
+                            { id: 'profile', icon: User, label: 'Profile' }
+                        ].map(({ id, icon: TabIcon, label }) => (
+                            <button
+                                key={id}
+                                type="button"
+                                onClick={() => setActiveTab(id)}
+                                className={`flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 rounded-full text-xs font-bold transition-all min-h-[36px] flex-shrink-0 ${
+                                    activeTab === id
+                                        ? 'bg-primary text-on-primary shadow-sm'
+                                        : 'text-on-surface-variant hover:text-on-surface hover:bg-surface'
+                                }`}
+                            >
+                                <TabIcon size={14} className="shrink-0" />
+                                <span className={activeTab === id ? 'inline' : 'hidden lg:inline'}>{label}</span>
+                            </button>
+                        ))}
+                    </nav>
+
                     <div className="flex items-center gap-2">
                         {canSwitchToAdmin && (
                             <button
                                 onClick={onSwitchToAdmin}
-                                className="bg-[#F0F0F0] hover:bg-[#E4E4E4] dark:bg-[#2A2A2A] dark:hover:bg-[#333] border border-[#E4E4E4] dark:border-[#2A2A2A] px-3 py-1.5 rounded-xl dark:rounded-pill flex items-center gap-1.5 text-xs font-bold transition-all text-[#0D0D0D] dark:text-white"
+                                className="bg-primary hover:brightness-90 text-white shadow-md shadow-primary/20 px-4 py-2 rounded-xl flex items-center gap-1.5 text-xs font-bold transition-all"
                             >
-                                <Shield size={14} className="text-[#0057FF] dark:text-[#D4F000]" /> <span className="hidden sm:inline">Admin</span>
+                                <Shield size={14} className="text-white" /> <span className="hidden sm:inline">Admin</span>
                             </button>
                         )}
                         <div className="relative" data-notif-panel>
                             <button
                                 onClick={() => setShowNotifPanel(p => !p)}
-                                className="bg-[#F0F0F0] hover:bg-[#E4E4E4] dark:bg-[#2A2A2A] dark:hover:bg-[#333] border border-[#E4E4E4] dark:border-[#2A2A2A] p-2 rounded-xl dark:rounded-pill transition-all text-[#6B6B6B] dark:text-[#A0A0A0] relative"
+                                className="bg-surface-container-high hover:bg-surface-container-highest border border-outline/20 p-2 rounded-xl dark:rounded-pill transition-all text-on-surface-variant relative"
                                 title="Notifications"
                             >
                                 <Bell size={16} />
                                 {inAppNotifs.some(n => !n.read) && (
-                                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500 border-2 border-white dark:border-[#0D0D0D]" />
+                                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500 border-2 border-white dark:border-surface-container-low" />
                                 )}
                             </button>
 
                             {showNotifPanel && (
-                                <div className="fixed right-2 left-2 sm:absolute sm:left-auto sm:right-0 sm:w-80 top-16 sm:top-full sm:mt-2 bg-white dark:bg-[#1A1A2E] rounded-2xl shadow-2xl border border-zinc-200 dark:border-white/10 z-[60] overflow-hidden">
+                                <div className="fixed right-2 left-2 sm:absolute sm:left-auto sm:right-0 sm:w-80 top-16 sm:top-full sm:mt-2 bg-surface-container rounded-2xl shadow-2xl border border-outline/20 z-[60] overflow-hidden">
                                     {/* Header */}
-                                    <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-100 dark:border-white/5">
-                                        <h3 className="font-heading font-black text-sm text-dark dark:text-white">Notifications</h3>
+                                    <div className="flex items-center justify-between px-4 py-3 border-b border-outline/10">
+                                        <h3 className="font-heading font-black text-sm text-on-surface">Notifications</h3>
                                         <div className="flex items-center gap-2">
                                             {inAppNotifs.length > 0 && (
                                                 <button
@@ -888,7 +926,7 @@ Keep the health tip short, practical and encouraging.`;
                                             inAppNotifs.map(notif => (
                                                 <div
                                                     key={notif.id}
-                                                    className={`px-4 py-3 border-b border-zinc-50 dark:border-white/5 last:border-0 cursor-pointer ${!notif.read ? 'bg-blue-50/50 dark:bg-white/5' : ''}`}
+                                                    className={`px-4 py-3 border-b border-zinc-50 dark:border-white/5 last:border-0 cursor-pointer ${!notif.read ? 'bg-blue-50/50 dark:bg-surface/5' : ''}`}
                                                     onClick={() => {
                                                         const updated = inAppNotifs.map(n =>
                                                             n.id === notif.id ? { ...n, read: true } : n
@@ -904,7 +942,7 @@ Keep the health tip short, practical and encouraging.`;
                                                             }
                                                         </div>
                                                         <div className="flex-1 min-w-0">
-                                                            <p className="text-xs font-black text-dark dark:text-white mb-0.5">{notif.title}</p>
+                                                            <p className="text-xs font-black text-on-surface mb-0.5">{notif.title}</p>
                                                             <p className="text-[11px] text-zinc-500 leading-relaxed line-clamp-2">{notif.message}</p>
                                                             <p className="text-[10px] text-zinc-400 font-bold mt-1">
                                                                 {(() => {
@@ -934,14 +972,14 @@ Keep the health tip short, practical and encouraging.`;
                                 setSelectedDate(new Date().toLocaleDateString('en-CA'));
                                 toast.success("Data refreshed");
                             }}
-                            className="bg-[#F0F0F0] hover:bg-[#E4E4E4] dark:bg-[#2A2A2A] dark:hover:bg-[#333] border border-[#E4E4E4] dark:border-[#2A2A2A] p-2 rounded-xl dark:rounded-pill transition-all text-[#6B6B6B] dark:text-[#A0A0A0]"
+                            className="bg-surface-container-high hover:bg-surface-container-highest border border-outline/20 p-2 rounded-xl dark:rounded-pill transition-all text-on-surface-variant"
                             title="Refresh data"
                         >
                             <RefreshCw size={16} />
                         </button>
                         <button
                             onClick={onLogout}
-                            className="bg-[#F0F0F0] hover:bg-[#E4E4E4] dark:bg-[#2A2A2A] dark:hover:bg-[#333] border border-[#E4E4E4] dark:border-[#2A2A2A] p-2 rounded-xl dark:rounded-pill transition-all text-[#6B6B6B] dark:text-[#A0A0A0] hover:text-error dark:hover:text-error"
+                            className="bg-surface-container-high hover:bg-surface-container-highest border border-outline/20 p-2 rounded-xl dark:rounded-pill transition-all text-on-surface-variant hover:text-error dark:hover:text-error"
                         >
                             <LogOut size={16} />
                         </button>
@@ -949,10 +987,7 @@ Keep the health tip short, practical and encouraging.`;
                 </div>
             </header>
 
-            <main className="max-w-7xl mx-auto px-3 sm:px-4 py-4 pt-[70px]"
-                style={{
-                    paddingBottom: 'max(7rem, calc(7rem + env(safe-area-inset-bottom, 0px)))'
-                }}>
+            <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 pt-[74px] pb-28 md:pb-12">
                 {showChecklist ? (
                     <div className="animate-fade-in">
                         <button
@@ -1080,7 +1115,7 @@ Keep the health tip short, practical and encouraging.`;
                                                 min-w-0">
                                                 <h4 className="font-heading
                                                     font-black text-dark
-                                                    dark:text-white text-sm
+                                                    text-on-surface text-sm
                                                     tracking-tight mb-1">
                                                     {notice.title}
                                                 </h4>
@@ -1118,7 +1153,7 @@ Keep the health tip short, practical and encouraging.`;
                                                 hover:text-zinc-600
                                                 dark:hover:text-white
                                                 hover:bg-black/5
-                                                dark:hover:bg-white/10
+                                                dark:hover:bg-surface/10
                                                 transition-colors"
                                             title="Dismiss"
                                         >
@@ -1157,6 +1192,10 @@ Keep the health tip short, practical and encouraging.`;
                                 onAnalyze={handleNutritionAnalysis}
                                 aiLoading={aiLoading}
                                 theme={theme}
+                                specialMealSchedule={config?.specialMealSchedule}
+                                hostelGroups={config?.hostelGroups}
+                                userHostel={userData?.hostel}
+                                userMessType={userData?.messType}
                             />
                     </div>
                 )}
@@ -1164,7 +1203,11 @@ Keep the health tip short, practical and encouraging.`;
                 {activeTab === 'foodlimits' && (
                     <div className="w-full max-w-4xl mx-auto animate-fade-in mt-4 pb-24">
                         <FoodLimitsView 
-                            foodLimits={config?.foodLimits} 
+                            foodLimits={
+                                (userData?.hostel && config?.foodLimitsByHostel?.[userData.hostel]) || 
+                                config?.foodLimits || 
+                                ''
+                            } 
                             theme={theme} 
                         />
                     </div>
@@ -1174,7 +1217,7 @@ Keep the health tip short, practical and encouraging.`;
                     <div className="w-full max-w-4xl mx-auto space-y-6 animate-fade-in mt-4 pb-24">
                         <DateStrip selectedDate={selectedDate} onSelectDate={setSelectedDate} theme={theme} />
                         <Card>
-                            <h3 className="text-xl font-heading font-semibold text-dark dark:text-white mb-6 tracking-tight flex items-center justify-between">
+                            <h3 className="text-xl font-heading font-semibold text-on-surface mb-6 tracking-tight flex items-center justify-between">
                                 <span className="flex items-center gap-3">
                                     <Star className="text-primary fill-primary" size={24} />
                                     Rate {selectedDate === new Date().toLocaleDateString('en-CA') ? "Today's" : format(new Date(selectedDate), 'MMM d')} Meals
@@ -1202,12 +1245,12 @@ Keep the health tip short, practical and encouraging.`;
 
                                     return (
                                         <div key={meal} className={`rounded-[2rem] border-[4px] overflow-hidden transition-all duration-500 scale-[0.98] hover:scale-100 ${primaryBorder} ${mealSubmitted ? 'bg-primary/10 shadow-[0_8px_32px_rgba(var(--color-primary),0.2)]' :
-                                            !allowed ? 'bg-zinc-100 dark:bg-[#1A1A1A] opacity-60' :
-                                                'bg-white dark:bg-[#0D0D0D] shadow-md'
+                                            !allowed ? 'bg-zinc-100 bg-surface-container opacity-60' :
+                                                'bg-surface text-on-surface shadow-md'
                                             }`}>
                                             {/* Header */}
                                             <div className={`px-4 sm:px-5 py-3 sm:py-4 flex items-center justify-between flex-wrap gap-2 ${primaryBg}`}>
-                                                <h4 className="font-heading font-black text-white dark:text-[#0D0D0D] tracking-tight text-lg uppercase">{meal}</h4>
+                                                <h4 className="font-heading font-black text-white dark:text-on-surface tracking-tight text-lg uppercase">{meal}</h4>
                                                 <div className="flex items-center gap-2">
                                                     {/* Timing status badge */}
                                                     {(() => {
@@ -1223,20 +1266,20 @@ Keep the health tip short, practical and encouraging.`;
 
                                                         if (currentMinutes < startMinutes) {
                                                             return (
-                                                                <span className="bg-black/10 dark:bg-black/20 text-white dark:text-[#0D0D0D] text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider">
+                                                                <span className="bg-black/10 dark:bg-black/20 text-white dark:text-on-surface text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider">
                                                                     OPENS {timing.start}
                                                                 </span>
                                                             );
                                                         }
                                                         return (
-                                                            <span className="bg-black/10 dark:bg-black/20 text-white dark:text-[#0D0D0D] text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider flex items-center gap-1">
-                                                                <span className="w-1.5 h-1.5 rounded-full bg-white dark:bg-[#0D0D0D] animate-pulse inline-block" />
+                                                            <span className="bg-black/10 dark:bg-black/20 text-white dark:text-on-surface text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider flex items-center gap-1">
+                                                                <span className="w-1.5 h-1.5 rounded-full bg-surface text-on-surface animate-pulse inline-block" />
                                                                 ONGOING
                                                             </span>
                                                         );
                                                     })()}
                                                     {mealSubmitted && (
-                                                        <span className="bg-white/20 text-white dark:text-black text-[10px] font-black px-3 py-1.5 rounded-full uppercase">
+                                                        <span className="bg-surface/20 text-white dark:text-black text-[10px] font-black px-3 py-1.5 rounded-full uppercase">
                                                             SUBMITTED
                                                         </span>
                                                     )}
@@ -1280,7 +1323,7 @@ Keep the health tip short, practical and encouraging.`;
                                                                 value={ratingComments[meal] || ''}
                                                                 onChange={(e) => setRatingComments(prev => ({ ...prev, [meal]: e.target.value }))}
                                                                 placeholder="Add a comment... (optional)"
-                                                                className="w-full mt-3 p-3 text-sm bg-zinc-50 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl resize-none outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 dark:text-white placeholder-zinc-500 transition-colors shadow-inner"
+                                                                className="w-full mt-3 p-3 text-sm bg-zinc-50 dark:bg-black/40 border border-outline/20 rounded-xl resize-none outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
                                                                 rows={2}
                                                             />
                                                             <Button
@@ -1312,7 +1355,7 @@ Keep the health tip short, practical and encouraging.`;
                 {activeTab === 'complaints' && (
                     <div className="w-full max-w-4xl mx-auto space-y-6 animate-fade-in mt-4 pb-24">
                         <Card>
-                            <h3 className="text-xl font-heading font-semibold text-dark dark:text-white mb-6 tracking-tight flex items-center gap-3">
+                            <h3 className="text-xl font-heading font-semibold text-on-surface mb-6 tracking-tight flex items-center gap-3">
                                 <Camera className="text-primary" size={24} /> Add Food Proof
                             </h3>
                             <div className="space-y-4">
@@ -1321,7 +1364,7 @@ Keep the health tip short, practical and encouraging.`;
                                     <select
                                         value={complaintSession}
                                         onChange={(e) => setComplaintSession(e.target.value)}
-                                        className="w-full border border-black/10 dark:border-white/10 rounded-xl p-3 bg-page focus:outline-none focus:ring-2 focus:ring-primary/50 text-dark dark:text-white font-medium appearance-none"
+                                        className="w-full border border-black/10 dark:border-white/10 rounded-xl p-3 bg-page focus:outline-none focus:ring-2 focus:ring-primary/50 text-on-surface font-medium appearance-none"
                                     >
                                         {MEAL_ORDER.map(m => <option key={m} value={m} className="bg-zinc-900">{m}</option>)}
                                     </select>
@@ -1333,7 +1376,7 @@ Keep the health tip short, practical and encouraging.`;
                                         value={complaintDate}
                                         onChange={(e) => setComplaintDate(e.target.value)}
                                         max={new Date().toLocaleDateString('en-CA')}
-                                        className="w-full border border-black/10 dark:border-white/10 rounded-xl p-3 bg-page focus:outline-none focus:ring-2 focus:ring-primary/50 text-dark dark:text-white font-medium"
+                                        className="w-full border border-black/10 dark:border-white/10 rounded-xl p-3 bg-page focus:outline-none focus:ring-2 focus:ring-primary/50 text-on-surface font-medium"
                                         style={{ colorScheme: 'dark' }}
                                     />
                                 </div>
@@ -1344,7 +1387,7 @@ Keep the health tip short, practical and encouraging.`;
                                         onChange={(e) => setComplaintText(e.target.value)}
                                         placeholder="Describe the issue with the food..."
                                         rows={3}
-                                        className="w-full border border-black/10 dark:border-white/10 rounded-xl p-3 bg-page focus:outline-none focus:ring-2 focus:ring-primary/50 text-dark dark:text-white placeholder-zinc-500 resize-none font-medium"
+                                        className="w-full border border-black/10 dark:border-white/10 rounded-xl p-3 bg-page focus:outline-none focus:ring-2 focus:ring-primary/50 text-on-surface placeholder-zinc-500 resize-none font-medium"
                                     />
                                 </div>
                                 <div>
@@ -1428,7 +1471,7 @@ Keep the health tip short, practical and encouraging.`;
                         {/* ── MY ACTIVITY SECTION ────────────────────── */}
                         <div className="space-y-4">
                             <div className="flex items-center justify-between px-2">
-                                <h3 className="text-lg font-heading font-bold text-dark dark:text-white tracking-tight flex items-center gap-2">
+                                <h3 className="text-lg font-heading font-bold text-on-surface tracking-tight flex items-center gap-2">
                                     <Clock4 size={20} className="text-primary" /> My Previous Activity
                                 </h3>
                                 <Badge variant="secondary" className="bg-primary/5 text-primary border-primary/10">
@@ -1438,7 +1481,7 @@ Keep the health tip short, practical and encouraging.`;
 
                             <div className="grid gap-4 grid-cols-1">
                                 {userActivity.map((activity) => (
-                                    <div key={activity.id} className="bg-white dark:bg-[#1A1A1A] border border-zinc-200 dark:border-white/5 rounded-3xl p-5 shadow-sm hover:shadow-md transition-all group overflow-hidden relative">
+                                    <div key={activity.id} className="bg-surface-container border border-outline/20 rounded-3xl p-5 shadow-sm hover:shadow-md transition-all group overflow-hidden relative">
                                         <div className="flex flex-col md:flex-row gap-5">
                                             {/* Preview Image if exists */}
                                             {activity.images && activity.images.length > 0 && (
@@ -1476,7 +1519,7 @@ Keep the health tip short, practical and encouraging.`;
                                                     </div>
                                                 </div>
 
-                                                <div className="flex items-center justify-between pt-2 border-t border-zinc-100 dark:border-white/5">
+                                                <div className="flex items-center justify-between pt-2 border-t border-outline/10">
                                                     <span className="text-[9px] text-zinc-400 font-medium">
                                                         Raised on {activity.createdAt?.toDate ? format(activity.createdAt.toDate(), 'MMM do, p') : 'Just now'}
                                                     </span>
@@ -1493,7 +1536,7 @@ Keep the health tip short, practical and encouraging.`;
                                 ))}
 
                                 {userActivity.length === 0 && (
-                                    <div className="flex flex-col items-center justify-center p-12 bg-zinc-50 dark:bg-black/20 border-2 border-dashed border-zinc-200 dark:border-white/5 rounded-3xl opacity-60">
+                                    <div className="flex flex-col items-center justify-center p-12 bg-zinc-50 dark:bg-black/20 border-2 border-dashed border-outline/20 rounded-3xl opacity-60">
                                         <MessageSquare size={32} className="text-zinc-400 mb-3" />
                                         <p className="text-xs font-bold text-zinc-500 uppercase tracking-widest">No previous activity found</p>
                                     </div>
@@ -1508,12 +1551,12 @@ Keep the health tip short, practical and encouraging.`;
                         {(userData?.role === 'admin' || userData?.role === 'mini_admin' || userData?.role === 'super_admin' || userData?.committeeRole) ? (
                             <CommitteeChecklist user={user} userData={userData} config={config} />
                         ) : (
-                            <div className="flex flex-col items-center justify-center p-14 bg-white dark:bg-[#1A1A1A] rounded-2xl border-2 border-dashed border-[#CCCCCC] dark:border-[#444444] shadow-md">
-                                <Shield className="text-[#6B6B6B] mb-4" size={40} />
-                                <p className="text-[#0D0D0D] dark:text-[#E0E0E0] font-bold text-lg text-center uppercase tracking-tight">
+                            <div className="flex flex-col items-center justify-center p-14 bg-surface-container rounded-2xl border-2 border-dashed border-outline/30 shadow-card">
+                                <Shield className="text-on-surface-variant mb-4" size={40} />
+                                <p className="text-on-surface font-bold text-lg text-center uppercase tracking-tight">
                                     Access Restricted
                                 </p>
-                                <p className="text-[#6B6B6B] dark:text-[#A0A0A0] text-sm text-center mt-2">
+                                <p className="text-on-surface-variant text-sm text-center mt-2">
                                     Only admins and committee members can access checklists
                                 </p>
                             </div>
@@ -1527,8 +1570,8 @@ Keep the health tip short, practical and encouraging.`;
                         <div className={`p-5 rounded-2xl border-2
                             mb-6 transition-all
                             ${profileCompletion.percent === 100
-                                ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-500/30'
-                                : 'bg-blue-50 dark:bg-[#16162A] border-blue-200 dark:border-white/10'
+                                ? 'bg-success/10 border-success/30'
+                                : 'bg-primary/5 border-primary/20'
                             }`}>
                             <div className="flex items-center gap-4">
                                 {/* Circular progress */}
@@ -1542,7 +1585,7 @@ Keep the health tip short, practical and encouraging.`;
                                             stroke="currentColor"
                                             strokeWidth="6"
                                             className="text-zinc-200
-                                                dark:text-white/10"
+                                                text-on-surface/10"
                                         />
                                         <circle
                                             cx="32" cy="32" r="28"
@@ -1552,7 +1595,7 @@ Keep the health tip short, practical and encouraging.`;
                                             stroke={
                                                 profileCompletion.percent === 100
                                                 ? '#10b981'
-                                                : 'var(--color-primary,#0057FF)'
+                                                : 'var(--color-primary,#EF4444)'
                                             }
                                             strokeDasharray={
                                                 `${2 * Math.PI * 28}`
@@ -1600,7 +1643,7 @@ Keep the health tip short, practical and encouraging.`;
                                         <>
                                             <p className="font-heading
                                                 font-black text-dark
-                                                dark:text-white
+                                                text-on-surface
                                                 tracking-tight">
                                                 Complete Your Profile
                                             </p>
@@ -1633,13 +1676,13 @@ Keep the health tip short, practical and encouraging.`;
                                     <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=${settings?.avatar || userData?.avatar || 'boy'}`} alt="Avatar" className="w-full h-full object-cover rounded-full bg-black/20" />
                                 </div>
                                 <div>
-                                    <h3 className="text-3xl font-heading font-bold text-dark dark:text-white tracking-tight">{userData?.name}</h3>
+                                    <h3 className="text-3xl font-heading font-bold text-on-surface tracking-tight">{userData?.name}</h3>
                                     <p className="text-mid font-medium my-1">{user?.email}</p>
                                     <Badge variant={userData?.role} className="mt-2">{userData?.role?.toUpperCase()}</Badge>
                                 </div>
                             </div>
                             <div className="space-y-3">
-                                <div className="flex items-center justify-between p-4 bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
+                                <div className="flex items-center justify-between p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
                                     <div className="flex items-center gap-2">
                                         <span className="text-sm font-bold text-mid uppercase tracking-widest">Hostel</span>
                                         {userData?.hostelLockedAt && userData?.role === 'student' && (
@@ -1648,7 +1691,7 @@ Keep the health tip short, practical and encouraging.`;
                                             </span>
                                         )}
                                     </div>
-                                    <span className="text-sm font-semibold text-dark dark:text-white">{userData?.hostel}</span>
+                                    <span className="text-sm font-semibold text-on-surface">{userData?.hostel}</span>
                                 </div>
                                 {userData?.hostelLockedAt && userData?.role === 'student' && (
                                     <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium italic ml-1">
@@ -1665,9 +1708,9 @@ Keep the health tip short, practical and encouraging.`;
                                         your profile.
                                     </p>
                                 )}
-                                <div className="flex justify-between p-4 bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
+                                <div className="flex justify-between p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
                                     <span className="text-sm font-bold text-mid uppercase tracking-widest">Mess Type</span>
-                                    <span className="text-sm font-semibold text-dark dark:text-white">{userData?.messType}</span>
+                                    <span className="text-sm font-semibold text-on-surface">{userData?.messType}</span>
                                 </div>
                                 {userData?.messType &&
                                     config?.messTypes &&
@@ -1680,15 +1723,15 @@ Keep the health tip short, practical and encouraging.`;
                                     </p>
                                 )}
                                 {userData?.role === 'student' && userData?.studyingYear && (
-                                    <div className="flex justify-between p-4 bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
+                                    <div className="flex justify-between p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
                                         <span className="text-sm font-bold text-mid uppercase tracking-widest">Studying Year</span>
-                                        <span className="text-sm font-semibold text-dark dark:text-white">{userData?.studyingYear} Year</span>
+                                        <span className="text-sm font-semibold text-on-surface">{userData?.studyingYear} Year</span>
                                     </div>
                                 )}
 
                                 <div className="space-y-2 pt-2">
                                     <label className="block text-[10px] font-black
-                                        text-zinc-500 dark:text-zinc-400 uppercase
+                                        text-on-surface-variant uppercase
                                         tracking-widest ml-1">
                                         {userData?.role === 'faculty'
                                             ? 'Employee ID' : 'Registration Number'}
@@ -1706,18 +1749,17 @@ Keep the health tip short, practical and encouraging.`;
                                             placeholder={userData?.role === 'faculty'
                                                 ? 'e.g. EMP1234'
                                                 : 'e.g. 23BCEXXXXX'}
-                                            className="flex-1 p-3 bg-zinc-100
+                                            className="flex-1 min-w-0 p-3 bg-zinc-100
                                                 dark:bg-black/40 border border-zinc-200
                                                 dark:border-white/10 rounded-xl outline-none
                                                 focus:border-primary focus:ring-2
-                                                focus:ring-primary/20 text-zinc-900
-                                                dark:text-white font-bold
+                                                focus:ring-primary/20 text-on-surface font-bold
                                                 transition-colors"
                                         />
                                         <Button
                                             onClick={saveRegId}
-                                            className="px-6 py-3 text-xs font-black
-                                                uppercase tracking-widest"
+                                            className="px-5 py-3 text-xs font-black
+                                                uppercase tracking-widest shrink-0"
                                         >
                                             Save
                                         </Button>
@@ -1738,30 +1780,30 @@ Keep the health tip short, practical and encouraging.`;
                             </div>
 
                             <div className="space-y-4 mt-8 pt-6 border-t border-black/10 dark:border-white/10">
-                                <h4 className="font-heading font-semibold text-dark dark:text-white mb-2 text-lg tracking-tight">App Settings</h4>
+                                <h4 className="font-heading font-semibold text-on-surface mb-2 text-lg tracking-tight">App Settings</h4>
 
                                 <button
                                     onClick={() => setIsFeedbackOpen(true)}
-                                    className="w-full flex items-center justify-between p-4 bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl hover:border-primary/50 transition-colors shadow-sm"
+                                    className="w-full flex items-center justify-between p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl hover:border-primary/50 transition-colors shadow-sm"
                                 >
-                                    <span className="text-sm font-bold text-dark dark:text-white flex items-center gap-2"><MessageSquare size={18} className="text-primary" /> Report Bug / Feedback</span>
+                                    <span className="text-sm font-bold text-on-surface flex items-center gap-2"><MessageSquare size={18} className="text-primary" /> Report Bug / Feedback</span>
                                 </button>
 
                                 {/* Profile Tagline */}
                                 <div className="text-center py-2 opacity-100">
-                                    <p className="text-[10px] font-bold text-black dark:text-white tracking-widest uppercase">
+                                    <p className="text-[10px] font-bold text-black text-on-surface tracking-widest uppercase">
                                         {config?.tagline || DEFAULT_TAGLINE}
                                     </p>
                                 </div>
 
-                                <div className="flex items-center justify-between p-4 bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
+                                <div className="flex items-center justify-between p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
                                     <span className="text-sm font-bold text-mid uppercase tracking-widest flex items-center gap-2">
                                         Appearance
                                     </span>
                                     <div className="flex items-center gap-2 bg-zinc-100 dark:bg-black/20 p-1 rounded-pill">
                                         <button
                                             onClick={() => updateSettings?.({ darkMode: false })}
-                                            className={`px-3 py-1 rounded-pill text-[10px] font-black uppercase tracking-widest transition-all ${!settings?.darkMode ? 'bg-white text-[#0D0D0D] shadow-sm' : 'text-zinc-500'}`}
+                                            className={`px-3 py-1 rounded-pill text-[10px] font-black uppercase tracking-widest transition-all ${!settings?.darkMode ? 'bg-surface text-on-surface shadow-sm' : 'text-zinc-500'}`}
                                         >
                                             Light
                                         </button>
@@ -1775,30 +1817,15 @@ Keep the health tip short, practical and encouraging.`;
                                 </div>
 
                                 {/* Theme Selector Section */}
-                                <div className="p-4 bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm space-y-3">
-                                    <span className="text-sm font-bold text-mid uppercase tracking-widest block">
-                                        Theme Color
-                                    </span>
-                                    <div className="grid grid-cols-4 gap-3">
-                                        {[
-                                            { id: 'blue', col: 'bg-blue-600' },
-                                            { id: 'green', col: 'bg-emerald-500' },
-                                            { id: 'purple', col: 'bg-purple-500' },
-                                            { id: 'indigo', col: 'bg-indigo-500' },
-                                        ].map(t => (
-                                            <button
-                                                key={t.id}
-                                                onClick={() => updateSettings?.({ theme: t.id })}
-                                                className={`h-10 rounded-xl transition-all border-2 ${settings.theme === t.id ? 'border-primary scale-110 shadow-md ring-2 ring-primary/20' : 'border-transparent opacity-60 hover:opacity-100'}`}
-                                            >
-                                                <div className={`w-full h-full rounded-lg ${t.col}`} title={t.id} />
-                                            </button>
-                                        ))}
-                                    </div>
+                                <div className="p-4 bg-surface border border-outline/30 rounded-2xl shadow-sm">
+                                    <ThemeSelector
+                                        currentTheme={settings?.theme || (settings?.darkMode ? 'dark' : 'light')}
+                                        onSelectTheme={(themeId) => updateSettings?.({ theme: themeId, darkMode: themeId === 'dark' || themeId === 'apex' })}
+                                    />
                                 </div>
 
                                 {/* Avatar Selection */}
-                                <div className="space-y-2 p-4 bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl flex flex-col items-center shadow-sm">
+                                <div className="space-y-2 p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl flex flex-col items-center shadow-sm">
                                     <label className="text-xs font-bold text-mid uppercase tracking-widest block mb-1">Avatar Selection</label>
                                     <div className="flex gap-6 mt-2">
                                         <button
@@ -1818,7 +1845,7 @@ Keep the health tip short, practical and encouraging.`;
 
 
                                 {/* Font Scale Slider Redesign */}
-                                <div className="space-y-4 p-5 bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
+                                <div className="space-y-4 p-5 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
                                     <div className="flex justify-between items-center mb-1">
                                         <div className="flex items-center gap-2">
                                             <div className="p-1.5 bg-primary/10 rounded-lg">
@@ -1878,7 +1905,7 @@ Keep the health tip short, practical and encouraging.`;
 
                             {/* ── PERMISSIONS SECTION ── */}
                             <div className="space-y-3 mt-8 pt-6 border-t border-black/10 dark:border-white/10">
-                                <h4 className="font-heading font-semibold text-dark dark:text-white mb-2 text-lg tracking-tight flex items-center gap-2">
+                                <h4 className="font-heading font-semibold text-on-surface mb-2 text-lg tracking-tight flex items-center gap-2">
                                     <Bell size={18} className="text-primary" /> Notification Permissions
                                 </h4>
 
@@ -1888,7 +1915,7 @@ Keep the health tip short, practical and encouraging.`;
                                         ? 'bg-green-50 dark:bg-green-500/10 border-green-200 dark:border-green-500/20'
                                         : systemNotifPermission === 'denied'
                                             ? 'bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/20'
-                                            : 'bg-white dark:bg-slate-800 border-black/5 dark:border-white/5'
+                                            : 'bg-surface dark:bg-slate-800 border-black/5 dark:border-white/5'
                                     }`}>
                                     <span className="text-sm font-bold flex items-center gap-2">
                                         {systemNotifPermission === 'granted'
@@ -1900,24 +1927,46 @@ Keep the health tip short, practical and encouraging.`;
                                             Browser Notifications: {systemNotifPermission === 'granted' ? 'Allowed' : systemNotifPermission === 'denied' ? 'Blocked (change in browser settings)' : 'Not yet allowed'}
                                         </span>
                                     </span>
-                                    {systemNotifPermission === 'default' && (
-                                        <button
-                                            onClick={async () => {
-                                                const r = await requestNotifPermission();
-                                                setSystemNotifPermission(r);
-                                                if (user?.uid) localStorage.setItem(`notifAsked_${user.uid}`, '1');
-                                            }}
-                                            className="text-xs font-bold px-3 py-1.5 bg-[#0057FF] text-white rounded-xl hover:bg-[#0044CC] transition-colors"
-                                        >
-                                            Allow
-                                        </button>
-                                    )}
+                                    <div className="flex items-center gap-2">
+                                        {systemNotifPermission === 'granted' && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    showLocalNotification("🍽️ MessMeal Test Alert", "Notifications are active and working on your device!");
+                                                    toast.success("Test alert fired!");
+                                                }}
+                                                className="text-xs font-bold px-3 py-1.5 bg-primary/10 text-primary border border-primary/20 rounded-xl hover:bg-primary/20 transition-colors"
+                                            >
+                                                Test Alert
+                                            </button>
+                                        )}
+                                        {systemNotifPermission === 'default' && (
+                                            <button
+                                                type="button"
+                                                onClick={async () => {
+                                                    const r = await requestNotifPermission();
+                                                    setSystemNotifPermission(r);
+                                                    if (user?.uid) {
+                                                        localStorage.setItem(`notifAsked_${user.uid}`, '1');
+                                                        if (r === 'granted') {
+                                                            await registerFCMToken(user.uid);
+                                                            toast.success("Notifications enabled!");
+                                                            scheduleMealNotifications({ activeTimings, menu, notifPrefs });
+                                                        }
+                                                    }
+                                                }}
+                                                className="text-xs font-bold px-3 py-1.5 bg-primary text-white rounded-xl hover:brightness-90 transition-colors shadow-sm"
+                                            >
+                                                Allow
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
 
                                 {/* Meal notification toggle */}
-                                <div className="flex items-center justify-between p-4 bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
+                                <div className="flex items-center justify-between p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
                                     <div>
-                                        <span className="text-sm font-bold text-dark dark:text-white flex items-center gap-2">
+                                        <span className="text-sm font-bold text-on-surface flex items-center gap-2">
                                             <Utensils size={15} className="text-primary" /> Meal Time Notifications
                                         </span>
                                         <p className="text-[10px] text-zinc-500 mt-0.5">Get notified when each mess session opens</p>
@@ -1926,19 +1975,19 @@ Keep the health tip short, practical and encouraging.`;
                                         onClick={() => setNotifPrefs({ mealNotif: !notifPrefs.mealNotif })}
                                         disabled={systemNotifPermission !== 'granted'}
                                         className={`relative w-11 h-6 rounded-full transition-colors duration-200 flex-shrink-0 ${notifPrefs.mealNotif && systemNotifPermission === 'granted'
-                                            ? 'bg-[#0057FF] dark:bg-[#D4F000]'
+                                            ? 'bg-primary dark:bg-primary'
                                             : 'bg-zinc-300 dark:bg-zinc-600'
                                             } disabled:opacity-40`}
                                     >
-                                        <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform duration-200 ${notifPrefs.mealNotif ? 'translate-x-5' : 'translate-x-0'
+                                        <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-surface rounded-full shadow transition-transform duration-200 ${notifPrefs.mealNotif ? 'translate-x-5' : 'translate-x-0'
                                             }`} />
                                     </button>
                                 </div>
 
                                 {/* Notice notification toggle */}
-                                <div className="flex items-center justify-between p-4 bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
+                                <div className="flex items-center justify-between p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
                                     <div>
-                                        <span className="text-sm font-bold text-dark dark:text-white flex items-center gap-2">
+                                        <span className="text-sm font-bold text-on-surface flex items-center gap-2">
                                             <Megaphone size={15} className="text-warning" /> Mess Notice Alerts
                                         </span>
                                         <p className="text-[10px] text-zinc-500 mt-0.5">Get notified when the admin posts a new notice</p>
@@ -1947,11 +1996,11 @@ Keep the health tip short, practical and encouraging.`;
                                         onClick={() => setNotifPrefs({ noticeNotif: !notifPrefs.noticeNotif })}
                                         disabled={systemNotifPermission !== 'granted'}
                                         className={`relative w-11 h-6 rounded-full transition-colors duration-200 flex-shrink-0 ${notifPrefs.noticeNotif && systemNotifPermission === 'granted'
-                                            ? 'bg-[#0057FF] dark:bg-[#D4F000]'
+                                            ? 'bg-primary dark:bg-primary'
                                             : 'bg-zinc-300 dark:bg-zinc-600'
                                             } disabled:opacity-40`}
                                     >
-                                        <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform duration-200 ${notifPrefs.noticeNotif ? 'translate-x-5' : 'translate-x-0'
+                                        <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-surface rounded-full shadow transition-transform duration-200 ${notifPrefs.noticeNotif ? 'translate-x-5' : 'translate-x-0'
                                             }`} />
                                     </button>
                                 </div>
@@ -1977,34 +2026,43 @@ Keep the health tip short, practical and encouraging.`;
 
                     </>
                 )}
+
+                {/* Copyright Footer */}
+                <footer className="py-6 mt-12 border-t border-outline/10 text-center">
+                    <p className="text-xs text-on-surface-variant font-medium">
+                        © {new Date().getFullYear()} MessMeal. All rights reserved
+                    </p>
+                </footer>
             </main>
 
-            <nav className="fixed bottom-0 left-0 right-0 bg-white dark:bg-[#0D0D0D] border-t border-[#E4E4E4] dark:border-[#2A2A2A] flex justify-between gap-1 shadow-card-md dark:shadow-card-dark z-50 px-2 py-2"
+            <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-surface text-on-surface border-t border-outline/30 flex justify-around items-center gap-1 shadow-card-md z-50 px-1 sm:px-2 py-1.5 max-w-full overflow-hidden box-border"
                 style={{
                     paddingBottom: 'max(8px, env(safe-area-inset-bottom, 8px))',
-                    paddingLeft: 'max(8px, env(safe-area-inset-left, 8px))',
-                    paddingRight: 'max(8px, env(safe-area-inset-right, 8px))'
+                    paddingLeft: 'max(6px, env(safe-area-inset-left, 6px))',
+                    paddingRight: 'max(6px, env(safe-area-inset-right, 6px))'
                 }}>
                 {[
                     { id: 'menu', icon: Utensils, label: 'Menu' },
-                    ...(config?.foodLimits ? [{ id: 'foodlimits', icon: FileText, label: 'Guidelines' }] : []),
+                    ...((config?.foodLimits || config?.foodLimitsByHostel) ? [{ id: 'foodlimits', icon: FileText, label: 'Rules' }] : []),
                     { id: 'feedback', icon: Star, label: 'Rate' },
                     { id: 'complaints', icon: Camera, label: 'Proof' },
                     ...(userData?.committeeRole ? [
-                        { id: 'checklists', icon: ClipboardList, label: 'Checklists' }
+                        { id: 'checklists', icon: ClipboardList, label: 'Checks' }
                     ] : []),
                     { id: 'profile', icon: User, label: 'Profile' }
                 ].map(({ id, icon: TabIcon, label }) => (
                     <button
                         key={id}
+                        type="button"
                         onClick={() => setActiveTab(id)}
-                        className={`flex-1 py-2 sm:py-2.5 px-1 sm:px-2 rounded-xl sm:rounded-pill flex flex-col items-center gap-0.5 sm:gap-1 transition-all duration-200 outline-none min-height-[44px] ${activeTab === id
-                            ? 'bg-[#0057FF] text-white dark:bg-[#D4F000] dark:text-[#0D0D0D] shadow-blue-glow dark:shadow-nik-btn scale-[1.02]'
-                            : 'text-[#6B6B6B] dark:text-[#A0A0A0] hover:text-[#0D0D0D] dark:hover:text-white'
-                            }`}
+                        className={`flex-1 min-w-0 max-w-[76px] py-1.5 px-0.5 sm:px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 sm:gap-1 transition-all duration-150 outline-none min-h-[44px] overflow-hidden ${
+                            activeTab === id
+                                ? 'bg-primary text-on-primary font-bold shadow-sm'
+                                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                        }`}
                     >
-                        <TabIcon size={16} strokeWidth={activeTab === id ? 2.5 : 2} />
-                        <span className="text-[8px] sm:text-[9px] font-bold tracking-wide uppercase">{label}</span>
+                        <TabIcon size={18} strokeWidth={activeTab === id ? 2.5 : 2} className="shrink-0" />
+                        <span className="text-[9px] sm:text-[10px] font-bold tracking-tight uppercase truncate max-w-full text-center">{label}</span>
                     </button>
                 ))}
             </nav>
@@ -2035,13 +2093,13 @@ Keep the health tip short, practical and encouraging.`;
             {showNotices && (
                 <div className="fixed inset-0 z-[100] flex items-center justify-center px-4">
                     <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowNotices(false)}></div>
-                    <Card className="relative w-full max-w-lg bg-white dark:bg-[#16162A] border-zinc-200 dark:border-white/10 p-0 overflow-hidden rounded-[32px] animate-scale-in">
-                        <div className="p-6 border-b border-zinc-100 dark:border-white/5 flex justify-between items-center bg-zinc-50 dark:bg-black/20">
+                    <Card className="relative w-full max-w-lg bg-surface border-outline/20 p-0 overflow-hidden rounded-2xl shadow-xl max-h-[90vh] flex flex-col animate-scale-in">
+                        <div className="p-6 border-b border-outline/10 flex justify-between items-center bg-surface-container">
                             <div className="flex items-center gap-3">
                                 <div className="p-2 bg-primary/10 rounded-xl">
                                     <Megaphone size={20} className="text-primary" />
                                 </div>
-                                <h3 className="text-xl font-heading font-black text-[#0D0D0D] dark:text-white tracking-tight">Mess Notices</h3>
+                                <h3 className="text-xl font-heading font-black text-on-surface tracking-tight">Mess Notices</h3>
                             </div>
                             <button onClick={() => setShowNotices(false)} className="p-2 text-zinc-400 hover:text-zinc-600 dark:hover:text-white transition-colors">
                                 <X size={20} />
@@ -2050,7 +2108,7 @@ Keep the health tip short, practical and encouraging.`;
                         <div className="max-h-[60vh] overflow-y-auto p-6 space-y-4">
                             {notices.length > 0 ? (
                                 notices.map((notice) => (
-                                    <div key={notice.id} className="p-5 bg-zinc-50 dark:bg-white/5 rounded-2xl border border-zinc-100 dark:border-white/5 hover:border-primary/30 transition-all group">
+                                    <div key={notice.id} className="p-5 bg-zinc-50 dark:bg-surface/5 rounded-2xl border border-outline/10 hover:border-primary/30 transition-all group">
                                         <div className="flex justify-between items-start mb-2">
                                             <h4 className="font-heading font-black text-primary text-base tracking-tight group-hover:translate-x-1 transition-transform">{notice.title}</h4>
                                             <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest">
@@ -2069,7 +2127,7 @@ Keep the health tip short, practical and encouraging.`;
                                 </div>
                             )}
                         </div>
-                        <div className="p-6 bg-zinc-50 dark:bg-black/20 border-t border-zinc-100 dark:border-white/5">
+                        <div className="p-6 bg-zinc-50 dark:bg-black/20 border-t border-outline/10">
                             <Button onClick={() => setShowNotices(false)} className="w-full font-black py-3">Got it!</Button>
                         </div>
                     </Card>
@@ -2085,7 +2143,7 @@ Keep the health tip short, practical and encouraging.`;
 
             {showTour && (
                 <div className="fixed inset-0 z-[300] bg-black/80 backdrop-blur-sm flex items-end justify-center p-4">
-                    <div className="w-full max-w-md bg-white dark:bg-[#1A1A2E] rounded-[2rem] overflow-hidden shadow-2xl">
+                    <div className="w-full max-w-md bg-surface-container rounded-[2rem] overflow-hidden shadow-2xl">
                         <div className={`bg-gradient-to-br ${TOUR_SLIDES[tourStep].color} p-5 sm:p-8 text-center`}>
                             <div className="text-4xl sm:text-6xl mb-2 sm:mb-4">
                                 {TOUR_SLIDES[tourStep].emoji}
@@ -2111,7 +2169,7 @@ Keep the health tip short, practical and encouraging.`;
                             <div className="flex gap-3">
                                 <button
                                     onClick={dismissTour}
-                                    className="flex-1 py-3 rounded-2xl text-sm font-bold text-zinc-500 bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/20 transition-colors"
+                                    className="flex-1 py-3 rounded-2xl text-sm font-bold text-zinc-500 bg-zinc-100 dark:bg-surface/10 hover:bg-zinc-200 dark:hover:bg-surface/20 transition-colors"
                                 >
                                     Skip
                                 </button>
@@ -2133,12 +2191,6 @@ Keep the health tip short, practical and encouraging.`;
                 </div>
             )}
 
-            {/* Copyright Footer */}
-            <div className="fixed bottom-20 left-0 right-0 flex justify-center pointer-events-none">
-                <p className="text-xs text-center text-zinc-600 dark:text-zinc-400">
-                    © {new Date().getFullYear()} MessMeal. All rights reserved
-                </p>
-            </div >
         </div >
     );
 };

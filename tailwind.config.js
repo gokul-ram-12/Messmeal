@@ -1,13 +1,13 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  darkMode: 'class',   // ← activates dark: utilities via .dark class on <html>
+  darkMode: 'class',
   content: [
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
   ],
   safelist: [
     {
-      pattern: /(bg|text|border|ring)-(orange|purple|blue|green|red|yellow|gray|zinc)-(50|100|200|300|400|500|600|700|800|900|950)/,
+      pattern: /(bg|text|border|ring)-(orange|purple|blue|green|red|yellow|gray|zinc|emerald)-(50|100|200|300|400|500|600|700|800|900|950)/,
     },
     'border-primary',
     'bg-primary',
@@ -18,53 +18,84 @@ export default {
     'text-success',
     'text-warning',
     'text-error',
-    'bg-breakfast',
-    'bg-lunch',
-    'bg-snacks',
-    'bg-dinner',
   ],
   theme: {
     extend: {
       colors: {
-        primary: 'rgb(var(--color-primary) / <alpha-value>)',
-        accent: 'rgb(var(--color-accent)  / <alpha-value>)',
-        page: 'rgb(var(--color-page)    / <alpha-value>)',
-        card: 'rgb(var(--color-card)    / <alpha-value>)',
-        dark: 'rgb(var(--color-dark)    / <alpha-value>)',
-        mid: 'rgb(var(--color-mid)     / <alpha-value>)',
-        light: 'rgb(var(--color-light)   / <alpha-value>)',
-        border: 'rgb(var(--color-border)  / <alpha-value>)',
-        success: '#10B981',
-        warning: '#F59E0B',
-        error: '#EF4444',
-        // Semantic brand colours — directly accessible
-        'med-blue': '#0057FF',
-        'nik-yellow': '#D4F000',
-        breakfast: '#FEF3C7',
-        lunch: '#DCFCE7',
-        snacks: '#FEE2E2',
-        dinner: '#EDE9FE',
+        page: "var(--color-bg-page)",
+        surface: "var(--color-surface)",
+        "surface-dim": "var(--color-surface-dim)",
+        "surface-container-lowest": "var(--color-surface-container-lowest)",
+        "surface-container-low": "var(--color-surface-container-low)",
+        "surface-container": "var(--color-surface-container)",
+        "surface-container-high": "var(--color-surface-container-high)",
+        "surface-container-highest": "var(--color-surface-container-highest)",
+        
+        "on-surface": "var(--color-on-surface)",
+        "on-surface-variant": "var(--color-on-surface-variant)",
+        "text-muted": "var(--color-on-surface-variant)",
+        
+        primary: {
+          DEFAULT: "var(--color-primary)",
+          hover: "var(--color-primary-hover)",
+          container: "var(--color-primary-container)",
+        },
+        "on-primary": "var(--color-on-primary)",
+        "on-primary-container": "var(--color-on-primary-container)",
+        
+        secondary: {
+          DEFAULT: "var(--color-secondary)",
+          hover: "var(--color-secondary-hover)",
+          container: "var(--color-secondary-container)",
+        },
+        "on-secondary": "var(--color-on-secondary)",
+        "on-secondary-container": "var(--color-on-secondary-container)",
+        
+        accent: {
+          DEFAULT: "var(--color-accent)",
+          container: "var(--color-accent-container)",
+        },
+
+        outline: {
+          DEFAULT: "var(--color-outline)",
+          strong: "var(--color-outline-strong)",
+        },
+        
+        success: {
+          DEFAULT: "var(--color-success)",
+          container: "var(--color-success-container)",
+        },
+        warning: {
+          DEFAULT: "var(--color-warning)",
+          container: "var(--color-warning-container)",
+        },
+        error: {
+          DEFAULT: "var(--color-error)",
+          container: "var(--color-error-container)",
+        },
+
+        // Backward compatibility mappings
+        card: "var(--color-surface-container)",
+        dark: "var(--color-on-surface)",
+        mid: "var(--color-on-surface-variant)",
+        light: "var(--color-on-surface-variant)",
       },
       fontFamily: {
-        sans: ['Inter', 'sans-serif'],
-        heading: ['Poppins', 'sans-serif'],
+        sans: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
+        heading: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+        label: ['"Plus Jakarta Sans"', 'sans-serif'],
+        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       borderRadius: {
         'card': '16px',
         'card-xl': '20px',
         'pill': '9999px',
       },
-      backgroundImage: {
-        'gradient-primary': 'linear-gradient(135deg, rgb(var(--color-primary)) 0%, rgb(var(--color-accent)) 100%)',
-        'gradient-hero': 'linear-gradient(135deg, rgb(var(--color-primary) / 0.08) 0%, rgb(var(--color-accent) / 0.05) 100%)',
-      },
       boxShadow: {
-        'card': '0 2px 12px rgba(0,0,0,0.06)',
-        'card-md': '0 4px 20px rgba(0,0,0,0.10)',
-        'card-dark': '0 4px 24px rgba(0,0,0,0.50)',
-        'blue-glow': '0 0 20px rgba(0, 87, 255, 0.25)',
-        'nik-glow': '0 0 24px rgba(212, 240, 0, 0.35)',
-        'nik-btn': '0 4px 16px rgba(212, 240, 0, 0.25)',
+        'card': '0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05)',
+        'card-md': '0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.07)',
+        'card-lg': '0 10px 15px -3px rgba(0, 0, 0, 0.08), 0 4px 6px -4px rgba(0, 0, 0, 0.08)',
+        'card-dark': '0 4px 12px 0 rgba(0, 0, 0, 0.4)',
       },
     },
   },

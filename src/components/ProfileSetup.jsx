@@ -64,30 +64,30 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
     };
 
     return (
-        <div className="min-h-screen bg-page flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-slate-800 border border-black/5 dark:border-white/5 p-8 rounded-3xl w-full max-w-md shadow-xl">
-                <div className="text-center mb-10">
-                    <h1 className="font-heading text-4xl font-extrabold text-dark dark:text-white tracking-tighter mb-3">Complete Profile</h1>
-                    <p className="text-zinc-500 font-medium">Step {step} of 2</p>
+        <div className="min-h-screen bg-page flex items-center justify-center p-3 sm:p-4">
+            <div className="bg-surface border border-outline/20 p-4 sm:p-8 rounded-2xl sm:rounded-3xl w-full max-w-md shadow-xl box-border overflow-hidden">
+                <div className="text-center mb-6 sm:mb-10">
+                    <h1 className="font-heading text-2xl sm:text-4xl font-extrabold text-on-surface tracking-tighter mb-2 sm:mb-3">Complete Profile</h1>
+                    <p className="text-on-surface-variant font-medium text-xs sm:text-sm">Step {step} of 2</p>
                 </div>
 
                 {step === 1 ? (
-                    <div className="space-y-8">
+                    <div className="space-y-6 sm:space-y-8">
                         {/* Avatar Selection floating glass pane */}
-                        <div className="bg-slate-50 dark:bg-black/20 rounded-2xl p-6 border border-black/5 dark:border-white/5 flex flex-col justify-center items-center gap-4">
-                            <label className="text-xs font-bold text-mid uppercase tracking-widest">Select Your Avatar</label>
-                            <div className="flex gap-8">
+                        <div className="bg-surface-container rounded-2xl p-4 sm:p-6 border border-outline/20 flex flex-col justify-center items-center gap-3 sm:gap-4">
+                            <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Select Your Avatar</label>
+                            <div className="flex gap-4 sm:gap-8">
                                 <button
                                     onClick={() => !isReadOnly && setAvatar('boy')}
                                     className={`w-20 h-20 rounded-full transition-all duration-300 ${isReadOnly ? 'cursor-default' : ''} ${avatar === 'boy' ? 'ring-4 ring-primary ring-offset-2 ring-offset-page scale-110 shadow-glow' : 'opacity-50 hover:opacity-100 grayscale hover:grayscale-0'}`}
                                 >
-                                    <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=boy`} alt="Boy Avatar" className="w-full h-full object-cover rounded-full bg-white/10" />
+                                    <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=boy`} alt="Boy Avatar" className="w-full h-full object-cover rounded-full bg-surface/10" />
                                 </button>
                                 <button
                                     onClick={() => !isReadOnly && setAvatar('girl')}
                                     className={`w-20 h-20 rounded-full transition-all duration-300 ${isReadOnly ? 'cursor-default' : ''} ${avatar === 'girl' ? 'ring-4 ring-primary ring-offset-2 ring-offset-page scale-110 shadow-glow' : 'opacity-50 hover:opacity-100 grayscale hover:grayscale-0'}`}
                                 >
-                                    <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=girl`} alt="Girl Avatar" className="w-full h-full object-cover rounded-full bg-slate-100 dark:bg-white/10" />
+                                    <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=girl`} alt="Girl Avatar" className="w-full h-full object-cover rounded-full bg-slate-100 dark:bg-surface/10" />
                                 </button>
                             </div>
                         </div>
@@ -95,7 +95,7 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                         <div className="space-y-4">
                             <div>
                                 <label className="block text-[10px] font-black text-primary uppercase tracking-[0.2em] mb-1 opacity-70">Full Name</label>
-                                <div className="w-full bg-slate-50 dark:bg-black/20 border-b-2 border-primary/20 text-dark dark:text-white text-lg py-3 px-1 font-bold opacity-80 cursor-not-allowed">
+                                <div className="w-full bg-slate-50 dark:bg-black/20 border-b-2 border-primary/20 text-on-surface text-lg py-3 px-1 font-bold opacity-80 cursor-not-allowed">
                                     {name}
                                 </div>
                                 <p className="text-[10px] text-zinc-400 mt-1 font-medium italic">Name is automatically extracted and non-editable.</p>
@@ -103,7 +103,7 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
 
                             <div>
                                 <label className="block text-[10px] font-black text-primary uppercase tracking-[0.2em] mb-1 opacity-70">Email ID</label>
-                                <div className="w-full bg-slate-50 dark:bg-black/20 border-b-2 border-primary/20 text-dark dark:text-white text-lg py-3 px-1 font-bold opacity-80 cursor-not-allowed">
+                                <div className="w-full bg-slate-50 dark:bg-black/20 border-b-2 border-primary/20 text-on-surface text-lg py-3 px-1 font-bold opacity-80 cursor-not-allowed">
                                     {user?.email}
                                 </div>
                             </div>
@@ -128,7 +128,7 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                                         : 'e.g. 23BCEXXXXX'}
                                     className="w-full bg-slate-50 dark:bg-black/20
                                         border-b-2 border-primary/40
-                                        focus:border-primary text-dark dark:text-white
+                                        focus:border-primary text-on-surface
                                         text-lg py-3 px-1 font-bold outline-none
                                         transition-colors"
                                 />
@@ -212,7 +212,7 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                                         key={h}
                                         onClick={() => !isReadOnly && setHostel(h)}
                                         disabled={isReadOnly || isHostelLocked}
-                                        className={`p-3 sm:p-4 rounded-2xl text-xs sm:text-sm font-bold transition-all duration-200 border min-h-[44px] flex items-center justify-center ${isReadOnly ? 'cursor-not-allowed' : 'cursor-pointer'} ${hostel === h ? 'bg-primary/20 text-primary border-primary shadow-sm scale-[1.02]' : 'bg-black/5 dark: text-mid dark:text-zinc-400 hover:bg-black/10 dark:hover:bg-white/10 hover:text-dark dark:hover:text-white border-black/10 dark:border-white/10'}`}
+                                        className={`p-3 sm:p-4 rounded-2xl text-xs sm:text-sm font-bold transition-all duration-200 border min-h-[44px] flex items-center justify-center ${isReadOnly ? 'cursor-not-allowed' : 'cursor-pointer'} ${hostel === h ? 'bg-primary/20 text-primary border-primary shadow-sm scale-[1.02]' : 'bg-black/5 dark: text-mid dark:text-zinc-400 hover:bg-black/10 dark:hover:bg-surface/10 hover:text-dark dark:hover:text-white border-black/10 dark:border-white/10'}`}
                                     >
                                         {h}
                                     </button>
@@ -227,7 +227,7 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                                     <button
                                         key={t}
                                         onClick={() => !isReadOnly && setMessType(t)}
-                                        className={`p-4 rounded-2xl text-xs sm:text-sm font-bold transition-all duration-200 border min-h-[44px] flex items-center justify-center ${isReadOnly ? 'cursor-default' : 'cursor-pointer'} ${messType === t ? 'bg-primary/20 text-primary border-primary shadow-sm scale-[1.02]' : 'bg-black/5 dark: text-mid dark:text-zinc-400 hover:bg-black/10 dark:hover:bg-white/10 hover:text-dark dark:hover:text-white border-black/10 dark:border-white/10'}`}
+                                        className={`p-4 rounded-2xl text-xs sm:text-sm font-bold transition-all duration-200 border min-h-[44px] flex items-center justify-center ${isReadOnly ? 'cursor-default' : 'cursor-pointer'} ${messType === t ? 'bg-primary/20 text-primary border-primary shadow-sm scale-[1.02]' : 'bg-black/5 dark: text-mid dark:text-zinc-400 hover:bg-black/10 dark:hover:bg-surface/10 hover:text-dark dark:hover:text-white border-black/10 dark:border-white/10'}`}
                                     >
                                         {t}
                                     </button>
@@ -238,12 +238,12 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                         {userData?.role !== 'faculty' && (
                             <div>
                                 <label className="block text-sm font-bold text-zinc-500 uppercase tracking-widest mb-4">Studying Year</label>
-                                <div className="flex gap-1 sm:gap-2">
+                                <div className="flex flex-wrap sm:flex-nowrap gap-1.5 sm:gap-2">
                                     {['1', '2', '3', '4', '5'].map(year => (
                                         <button
                                             key={year}
                                             onClick={() => !isReadOnly && setStudyingYear(year)}
-                                            className={`flex-1 p-3 rounded-xl text-xs sm:text-sm font-bold transition-all border min-h-[44px] flex items-center justify-center ${isReadOnly ? 'cursor-default' : 'cursor-pointer'} ${studyingYear === year ? 'bg-primary/20 text-primary border-primary' : 'bg-black/5 dark:bg-white/5 border-transparent'}`}
+                                            className={`flex-1 min-w-[40px] p-3 rounded-xl text-xs sm:text-sm font-bold transition-all border min-h-[44px] flex items-center justify-center ${isReadOnly ? 'cursor-default' : 'cursor-pointer'} ${studyingYear === year ? 'bg-primary/20 text-primary border-primary' : 'bg-surface-container border-transparent text-on-surface'}`}
                                         >
                                             {year}
                                         </button>
@@ -252,7 +252,7 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                             </div>
                         )}
 
-                        <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 pt-4">
+                        <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 pt-4 w-full max-w-full">
                             <Button onClick={() => setStep(1)} variant="secondary" className="flex-1 min-h-[44px]">Back</Button>
                             {!isReadOnly && (
                                 <Button
@@ -269,11 +269,11 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
             </div>
 
             {/* Copyright Footer */}
-            <div className="fixed bottom-4 left-0 right-0 flex justify-center">
-                <p className="text-xs text-center text-zinc-600 dark:text-zinc-400">
+            <footer className="mt-8 pb-4 flex justify-center text-center">
+                <p className="text-xs text-on-surface-variant font-medium">
                     © {new Date().getFullYear()} MessMeal. All rights reserved
                 </p>
-            </div>
+            </footer>
         </div>
     );
 };

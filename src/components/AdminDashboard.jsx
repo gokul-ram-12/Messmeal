@@ -19,12 +19,14 @@ import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 import { Badge } from './ui/Badge';
 import { Select } from './ui/Select';
+import { ThemeSelector } from './ui/ThemeSelector';
 import { OfflineIndicator } from './ui/OfflineIndicator';
 import { ConfirmModal } from './ui/ConfirmModal';
 import { ProfileSetupScreen } from './ProfileSetup';
 import { BouncingLogoScreen } from './ui/LoadingScreen';
 import { UnifiedFeedbackModal } from './UnifiedFeedbackModal';
 import { SuccessModal } from './ui/SuccessModal';
+import { SpecialMealScheduleManager } from './admin/SpecialMealScheduleManager';
 import { DEFAULT_HOSTELS, DEFAULT_MESS_TYPES, MEAL_ORDER, INITIAL_SUPER_ADMIN_EMAIL, SUPER_ADMIN_EMAILS, DEFAULT_TAGLINE, DEFAULT_MEAL_TIMINGS, ALLOWED_DOMAINS, WHITELISTED_EMAILS, COMMITTEE_ROLES, COMMITTEE_CHECKLISTS } from '../lib/constants';
 
 // Utility for CSV to Menu conversion
@@ -140,7 +142,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
     // Derived values (must be before useMemo to avoid TDZ errors)
     const isMiniAdmin = userData?.role === 'mini_admin';
-    const assignedHostels = userData?.assignedHostels || [];
+    const assignedHostelsKey = (userData?.assignedHostels || []).join(',');
+    const assignedHostels = useMemo(() => userData?.assignedHostels || [], [assignedHostelsKey]);
 
     const isHostelAllowed = (hostel) => {
         if (!isMiniAdmin) return true;
@@ -411,12 +414,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
     const [newApiKey, setNewApiKey] = useState(config?.geminiApiKey || '');
     const [newOwnerEmail, setNewOwnerEmail] = useState('');
 
-    // Timing states
+    // Hostel/Group target selections for Instructions and Timings
+    const [instructionHostel, setInstructionHostel] = useState('ALL');
+    const [timingHostel, setTimingHostel] = useState('ALL');
     const [editTimings, setEditTimings] = useState(config?.mealTimings || DEFAULT_MEAL_TIMINGS);
     const [editFoodLimits, setEditFoodLimits] = useState(
         config?.foodLimits || ''
     );
-    const [newOverride, setNewOverride] = useState({ mealType: 'Breakfast', startDate: '', endDate: '', start: '', end: '', label: '' });
+    const [newOverride, setNewOverride] = useState({ mealType: 'Breakfast', startDate: '', endDate: '', start: '', end: '', label: '', targetHostel: 'ALL' });
 
     // Custom confirm modal state
     const [confirmModal, setConfirmModal] = useState({ isOpen: false, title: '', message: '', onConfirm: () => { }, isDestructive: true });
@@ -426,8 +431,18 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
     useEffect(() => {
         if (config) {
-            if (config.mealTimings) setEditTimings(config.mealTimings);
-            if (config.foodLimits) setEditFoodLimits(config.foodLimits);
+            if (timingHostel === 'ALL') {
+                if (config.mealTimings) setEditTimings(config.mealTimings);
+            } else {
+                setEditTimings(config.mealTimingsByHostel?.[timingHostel] || config.mealTimings || DEFAULT_MEAL_TIMINGS);
+            }
+
+            if (instructionHostel === 'ALL') {
+                if (config.foodLimits !== undefined) setEditFoodLimits(config.foodLimits);
+            } else {
+                setEditFoodLimits(config.foodLimitsByHostel?.[instructionHostel] || config.foodLimits || '');
+            }
+
             if (config.tagline) setNewTagline(config.tagline);
             if (config.hostels?.length > 0) {
                 setMenuHostel(prev =>
@@ -454,7 +469,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 );
             }
         }
-    }, [config]);
+    }, [config, instructionHostel, timingHostel]);
 
     const monthOptions = Array.from({ length: 12 }, (_, i) => ({
         value: i,
@@ -507,6 +522,24 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             options: (config?.messTypes || DEFAULT_MESS_TYPES).map(m => ({ value: m, label: m }))
         });
         return options;
+    };
+
+    const handleInstructionHostelChange = (val) => {
+        setInstructionHostel(val);
+        if (val === 'ALL') {
+            setEditFoodLimits(config?.foodLimits || '');
+        } else {
+            setEditFoodLimits(config?.foodLimitsByHostel?.[val] || config?.foodLimits || '');
+        }
+    };
+
+    const handleTimingHostelChange = (val) => {
+        setTimingHostel(val);
+        if (val === 'ALL') {
+            setEditTimings(config?.mealTimings || DEFAULT_MEAL_TIMINGS);
+        } else {
+            setEditTimings(config?.mealTimingsByHostel?.[val] || config?.mealTimings || DEFAULT_MEAL_TIMINGS);
+        }
     };
 
     const isSuperAdmin = userData?.role === 'super_admin' ||
@@ -570,7 +603,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             setIsLoadingProofs(false);
         });
         return () => unsub();
-    }, [user?.uid, isMiniAdmin, assignedHostels]);
+    }, [user?.uid, isMiniAdmin, assignedHostelsKey]);
 
     // Fetch feedbacks (ratings) - REMOVE the tab guard
     useEffect(() => {
@@ -589,7 +622,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             setIsLoadingFeedbacks(false);
         });
         return () => unsub();
-    }, [user?.uid, isMiniAdmin, assignedHostels]);
+    }, [user?.uid, isMiniAdmin, assignedHostelsKey]);
 
     useEffect(() => {
         setIsLoadingReports(true);
@@ -607,7 +640,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             setIsLoadingReports(false);
         });
         return () => unsub();
-    }, [user?.uid, isMiniAdmin, assignedHostels]);
+    }, [user?.uid, isMiniAdmin, assignedHostelsKey]);
 
     // Fetch checklists
     useEffect(() => {
@@ -1536,16 +1569,52 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
     const updateTimings = async () => {
         try {
-            await setDoc(doc(db, 'artifacts', appId, 'config', 'settings'), {
-                mealTimings: editTimings,
-                updatedAt: serverTimestamp()
-            }, { merge: true });
-            await onUpdateConfig({ mealTimings: editTimings });
-            setSuccessModal({
-                isOpen: true,
-                title: "Timings Updated!",
-                message: "Standard meal timings have been updated for all students."
-            });
+            if (timingHostel === 'ALL') {
+                await setDoc(doc(db, 'artifacts', appId, 'config', 'settings'), {
+                    mealTimings: editTimings,
+                    updatedAt: serverTimestamp()
+                }, { merge: true });
+                await onUpdateConfig({ mealTimings: editTimings });
+                setSuccessModal({
+                    isOpen: true,
+                    title: "Timings Updated!",
+                    message: "Standard meal timings have been updated for all hostels."
+                });
+            } else if (timingHostel.startsWith('GROUP:')) {
+                const groupName = timingHostel.replace('GROUP:', '');
+                const group = config?.hostelGroups?.find(g => g.name === groupName);
+                const memberHostels = group ? group.hostels : [];
+                const updatedByHostel = { ...(config?.mealTimingsByHostel || {}) };
+                updatedByHostel[timingHostel] = editTimings;
+                memberHostels.forEach(h => {
+                    updatedByHostel[h] = editTimings;
+                });
+                await setDoc(doc(db, 'artifacts', appId, 'config', 'settings'), {
+                    mealTimingsByHostel: updatedByHostel,
+                    updatedAt: serverTimestamp()
+                }, { merge: true });
+                await onUpdateConfig({ mealTimingsByHostel: updatedByHostel });
+                setSuccessModal({
+                    isOpen: true,
+                    title: "Group Timings Updated!",
+                    message: `Standard meal timings have been updated for group "${groupName}".`
+                });
+            } else {
+                const updatedByHostel = {
+                    ...(config?.mealTimingsByHostel || {}),
+                    [timingHostel]: editTimings
+                };
+                await setDoc(doc(db, 'artifacts', appId, 'config', 'settings'), {
+                    mealTimingsByHostel: updatedByHostel,
+                    updatedAt: serverTimestamp()
+                }, { merge: true });
+                await onUpdateConfig({ mealTimingsByHostel: updatedByHostel });
+                setSuccessModal({
+                    isOpen: true,
+                    title: "Hostel Timings Updated!",
+                    message: `Standard meal timings have been updated for ${timingHostel}.`
+                });
+            }
             toast.success("Permanent timings updated successfully!");
         } catch (err) { toast.error("Error updating timings"); }
     };
@@ -1558,14 +1627,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
         try {
             const overrides = config?.timingOverrides || [];
-            const updatedOverrides = [...overrides, { ...newOverride, id: Date.now().toString() }];
+            const updatedOverrides = [...overrides, { ...newOverride, targetHostel: newOverride.targetHostel || 'ALL', id: Date.now().toString() }];
 
             await setDoc(doc(db, 'artifacts', appId, 'config', 'settings'), {
                 timingOverrides: updatedOverrides,
                 updatedAt: serverTimestamp()
             }, { merge: true });
             await onUpdateConfig({ timingOverrides: updatedOverrides });
-            setNewOverride({ mealType: 'Breakfast', startDate: '', endDate: '', start: '', end: '', label: '' });
+            setNewOverride({ mealType: 'Breakfast', startDate: '', endDate: '', start: '', end: '', label: '', targetHostel: 'ALL' });
             setSuccessModal({
                 isOpen: true,
                 title: "Override Added!",
@@ -2904,7 +2973,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             <div>
                                 <h2 className="text-2xl
                           font-heading font-black
-                          text-dark dark:text-white
+                          text-dark text-on-surface
                           tracking-tight flex
                           items-center gap-3">
                                     <BarChart3 size={28}
@@ -2919,7 +2988,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 </p>
                             </div>
                             <div className="flex gap-2 p-1
-                      bg-white dark:bg-[#16162A]
+                      bg-surface dark:bg-surface
                       border border-zinc-200
                       dark:border-white/10
                       rounded-2xl shadow-sm">
@@ -2933,7 +3002,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                   font-bold transition-all
                                   ${analyticsDays === d
                                                 ? 'bg-primary text-white shadow-md'
-                                                : 'text-zinc-500 hover:text-primary hover:bg-zinc-100 dark:hover:bg-white/10'
+                                                : 'text-zinc-500 hover:text-primary hover:bg-zinc-100 dark:hover:bg-surface/10'
                                             }`}
                                     >
                                         {d}d
@@ -2943,7 +3012,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </div>
 
                         {/* Summary Cards */}
-                        <div className="grid grid-cols-3 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 w-full max-w-full">
                             {[
                                 {
                                     label: 'Total Ratings',
@@ -2965,21 +3034,11 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 }
                             ].map(s => (
                                 <div key={s.label}
-                                    className="bg-white
-                          dark:bg-[#16162A] p-5
-                          rounded-2xl border
-                          border-zinc-200
-                          dark:border-white/10
-                          shadow-sm text-center">
-                                    <p className={`text-3xl
-                              font-heading font-black
-                              ${s.color}`}>
+                                    className="bg-surface p-4 sm:p-5 rounded-2xl border border-outline/20 shadow-sm text-center w-full max-w-full box-border overflow-hidden">
+                                    <p className={`text-2xl sm:text-3xl font-heading font-black truncate ${s.color}`}>
                                         {s.value}
                                     </p>
-                                    <p className="text-xs
-                              font-bold text-zinc-400
-                              uppercase tracking-widest
-                              mt-1">
+                                    <p className="text-[10px] sm:text-xs font-bold text-on-surface-variant uppercase tracking-widest mt-1 truncate">
                                         {s.label}
                                     </p>
                                 </div>
@@ -2987,13 +3046,13 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </div>
 
                         {/* Ratings Trend Line Chart */}
-                        <div className="bg-white
-                  dark:bg-[#16162A] p-6 rounded-2xl
+                        <div className="bg-surface
+                  dark:bg-surface p-6 rounded-2xl
                   border border-zinc-200
                   dark:border-white/10 shadow-sm">
                             <h3 className="font-heading
                       font-bold text-dark
-                      dark:text-white mb-4
+                      text-on-surface mb-4
                       tracking-tight">
                                 Ratings Trend
                             </h3>
@@ -3041,14 +3100,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                   gap-6">
 
                             {/* Ratings by Meal */}
-                            <div className="bg-white
-                      dark:bg-[#16162A] p-6
+                            <div className="bg-surface
+                      dark:bg-surface p-6
                       rounded-2xl border
                       border-zinc-200
                       dark:border-white/10 shadow-sm">
                                 <h3 className="font-heading
                           font-bold text-dark
-                          dark:text-white mb-4
+                          text-on-surface mb-4
                           tracking-tight">
                                     Avg Rating by Meal
                                 </h3>
@@ -3080,14 +3139,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </div>
 
                             {/* Complaints by Meal */}
-                            <div className="bg-white
-                      dark:bg-[#16162A] p-6
+                            <div className="bg-surface
+                      dark:bg-surface p-6
                       rounded-2xl border
                       border-zinc-200
                       dark:border-white/10 shadow-sm">
                                 <h3 className="font-heading
                           font-bold text-dark
-                          dark:text-white mb-4
+                          text-on-surface mb-4
                           tracking-tight">
                                     Complaints by Meal
                                 </h3>
@@ -3118,14 +3177,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </div>
 
                             {/* Complaints by Day of Week */}
-                            <div className="bg-white
-                      dark:bg-[#16162A] p-6
+                            <div className="bg-surface
+                      dark:bg-surface p-6
                       rounded-2xl border
                       border-zinc-200
                       dark:border-white/10 shadow-sm">
                                 <h3 className="font-heading
                           font-bold text-dark
-                          dark:text-white mb-4
+                          text-on-surface mb-4
                           tracking-tight">
                                     Complaints by Day of Week
                                 </h3>
@@ -3156,14 +3215,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </div>
 
                             {/* Participation by Hostel */}
-                            <div className="bg-white
-                      dark:bg-[#16162A] p-6
+                            <div className="bg-surface
+                      dark:bg-surface p-6
                       rounded-2xl border
                       border-zinc-200
                       dark:border-white/10 shadow-sm">
                                 <h3 className="font-heading
                           font-bold text-dark
-                          dark:text-white mb-4
+                          text-on-surface mb-4
                           tracking-tight">
                                     Rating Participation
                                     by Hostel
@@ -3205,7 +3264,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 return (
                     <div className="space-y-8 animate-fade-in">
                         {/* Welcome Banner */}
-                        <div className="relative overflow-hidden p-8 rounded-3xl bg-gradient-to-br from-[#6366F1] via-[#8B5CF6] to-[#D946EF] text-white shadow-xl">
+                        <div className="relative overflow-hidden p-6 sm:p-8 rounded-2xl bg-gradient-to-r from-primary to-secondary text-white shadow-card">
                             {/* Decorative background icon */}
                             <div className="absolute right-[-20px] top-[-20px] opacity-10 rotate-12">
                                 <Settings size={200} />
@@ -3217,7 +3276,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         {greeting.text}, {userData?.name?.split(' ')[0] || 'Admin'} {greeting.emoji}
                                     </h1>
                                     <div className="flex items-center gap-3 text-white/80 font-medium">
-                                        <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20">
+                                        <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface/10 backdrop-blur-md border border-white/20">
                                             <Shield size={14} className="text-white" />
                                             <span className="text-xs uppercase tracking-wider font-bold">
                                                 {isSuperAdmin ? 'Super Admin' : 'Admin'}
@@ -3230,7 +3289,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     </div>
                                 </div>
 
-                                <div className="hidden lg:flex items-center gap-4 bg-white/10 backdrop-blur-md px-6 py-4 rounded-2xl border border-white/20">
+                                <div className="hidden lg:flex items-center gap-4 bg-surface/10 backdrop-blur-md px-6 py-4 rounded-2xl border border-white/20">
                                     <div className="flex flex-col items-end">
                                         <p className="text-2xl font-black tracking-tighter leading-none">
                                             {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -3239,7 +3298,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             {currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
                                         </p>
                                     </div>
-                                    <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
+                                    <div className="w-10 h-10 rounded-xl bg-surface/20 flex items-center justify-center">
                                         <Clock4 size={20} className="text-white" />
                                     </div>
                                 </div>
@@ -3249,13 +3308,13 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         {/* Quick Stats Summary */}
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                             {MEAL_ORDER.map(meal => (
-                                <div key={meal} className="bg-white dark:bg-[#16162A] p-5 rounded-2xl border border-black/5 dark:border-white/5 shadow-sm">
+                                <div key={meal} className="bg-surface dark:bg-surface p-5 rounded-2xl border border-black/5 dark:border-white/5 shadow-sm">
                                     <div className="flex items-center justify-between mb-2">
                                         <p className="text-[10px] font-black uppercase tracking-widest text-zinc-400">{meal} Avg</p>
                                         <Star size={14} className="text-amber-400 fill-amber-400" />
                                     </div>
                                     <div className="flex items-baseline gap-2">
-                                        <p className="text-3xl font-black text-dark dark:text-white">{averageRatings[meal]}</p>
+                                        <p className="text-3xl font-black text-dark text-on-surface">{averageRatings[meal]}</p>
                                         <span className="text-xs font-bold text-zinc-400">/ 5.0</span>
                                     </div>
                                 </div>
@@ -3280,23 +3339,23 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 stat.hero ? (
                                     /* Hero card — accent colored */
                                     <div key={stat.label} className={`p-5 rounded-2xl flex flex-col transition-transform hover:-translate-y-1 duration-200
-                                        ${stat.color || 'bg-[#2E7D32]'} dark:bg-[#7C3AED] text-white shadow-lg relative overflow-hidden`}>
+                                        ${stat.color || 'bg-primary'} dark:bg-primary text-white shadow-lg relative overflow-hidden`}>
                                         <div className="absolute top-2 right-2 flex items-center gap-1.5">
-                                            <span className="flex h-1.5 w-1.5 rounded-full bg-white animate-pulse"></span>
+                                            <span className="flex h-1.5 w-1.5 rounded-full bg-surface animate-pulse"></span>
                                             <span className="text-[7px] font-black uppercase tracking-widest opacity-80">Live</span>
                                         </div>
-                                        <div className="bg-white/20 w-10 h-10 rounded-xl flex items-center justify-center mb-4">
+                                        <div className="bg-surface/20 w-10 h-10 rounded-xl flex items-center justify-center mb-4">
                                             <stat.icon size={22} className="text-white" />
                                         </div>
                                         <div className="text-4xl font-heading font-black tracking-tight">
-                                            {stat.loading ? <div className="h-10 w-16 bg-white/20 animate-pulse rounded-lg" /> : stat.value}
+                                            {stat.loading ? <div className="h-10 w-16 bg-surface/20 animate-pulse rounded-lg" /> : stat.value}
                                         </div>
                                         <p className="text-xs font-bold uppercase tracking-widest mt-1 text-white/70">{stat.label}</p>
                                     </div>
                                 ) : (
                                     /* Regular cards */
                                     <div key={stat.label} className="p-5 rounded-2xl flex flex-col transition-transform hover:-translate-y-1 duration-200
-                                        bg-white dark:bg-[#16162A] border border-[#EEEEEE] dark:border-[#1E1E35] shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-none relative">
+                                        bg-surface dark:bg-surface border border-outline/20 dark:border-outline/20 shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-none relative">
                                         {stat.label === 'Pending' && stat.value > 0 && (
                                             <div className="absolute top-3 right-3 flex items-center gap-1.5">
                                                 <span className="flex h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse"></span>
@@ -3306,10 +3365,10 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-4 ${stat.badgeBg}`}>
                                             <stat.icon size={20} className={stat.iconColor} />
                                         </div>
-                                        <div className="text-4xl font-heading font-black tracking-tight text-[#0D0D0D] dark:text-[#F0F0FF]">
-                                            {stat.loading ? <div className="h-10 w-16 bg-zinc-200 dark:bg-white/10 animate-pulse rounded-lg" /> : stat.value}
+                                        <div className="text-4xl font-heading font-black tracking-tight text-on-surface dark:text-on-surface">
+                                            {stat.loading ? <div className="h-10 w-16 bg-zinc-200 dark:bg-surface/10 animate-pulse rounded-lg" /> : stat.value}
                                         </div>
-                                        <p className="text-xs font-bold uppercase tracking-widest mt-1 text-[#6B6B6B] dark:text-[#8B8BAD]">{stat.label}</p>
+                                        <p className="text-xs font-bold uppercase tracking-widest mt-1 text-on-surface-variant dark:text-on-surface-variant">{stat.label}</p>
                                     </div>
                                 )
                             ))}
@@ -3317,27 +3376,27 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
                         <div className="grid md:grid-cols-2 gap-6">
                             {/* Recent Feedback Card */}
-                            <div className="flex flex-col h-[380px] bg-white dark:bg-[#16162A] rounded-2xl border border-[#EEEEEE] dark:border-[#1E1E35] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-none">
+                            <div className="flex flex-col h-[380px] bg-surface dark:bg-surface rounded-2xl border border-outline/20 dark:border-outline/20 p-5 shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-none">
                                 <div className="flex justify-between items-center mb-4">
-                                    <h3 className="font-heading font-bold text-[#0D0D0D] dark:text-[#F0F0FF] text-base">Recent Feedback</h3>
-                                    <button onClick={() => setActiveTab('feedback')} className="text-xs font-bold text-[#2E7D32] dark:text-[#7C3AED] hover:underline">View All</button>
+                                    <h3 className="font-heading font-bold text-on-surface dark:text-on-surface text-base">Recent Feedback</h3>
+                                    <button onClick={() => setActiveTab('feedback')} className="text-xs font-bold text-primary dark:text-primary hover:underline">View All</button>
                                 </div>
                                 <div className="space-y-2 overflow-y-auto flex-grow scrollbar-hide pr-1">
                                     {isLoadingFeedbacks ? (
-                                        [1, 2, 3].map(i => <div key={i} className="h-12 w-full bg-[#F7F7F7] dark:bg-[#1E1E35] animate-pulse rounded-xl" />)
+                                        [1, 2, 3].map(i => <div key={i} className="h-12 w-full bg-surface-container dark:bg-surface animate-pulse rounded-xl" />)
                                     ) : feedbacks.slice(0, 5).map(f => (
-                                        <div key={f.id} className="flex items-center gap-3 p-3 bg-[#F7F7F7] dark:bg-[#1E1E35] rounded-xl transition-colors hover:bg-[#EEEEEE] dark:hover:bg-[#1E1E2E]">
+                                        <div key={f.id} className="flex items-center gap-3 p-3 bg-surface-container dark:bg-surface rounded-xl transition-colors hover:bg-surface-container dark:hover:bg-surface-container">
                                             <div className="flex">
                                                 {[1, 2, 3, 4, 5].map(star => (
-                                                    <Star key={star} size={12} className={star <= f.rating ? 'text-amber-400 fill-amber-400' : 'text-[#E4E4E4] dark:text-[#1E1E35]'} />
+                                                    <Star key={star} size={12} className={star <= f.rating ? 'text-amber-400 fill-amber-400' : 'text-zinc-300 dark:text-on-surface'} />
                                                 ))}
                                             </div>
-                                            <span className="text-sm font-semibold text-[#0D0D0D] dark:text-[#F0F0FF] flex-1 truncate">{f.mealType}</span>
-                                            <span className="text-xs font-bold text-[#6B6B6B] dark:text-[#8B8BAD] truncate max-w-[80px]">{f.studentName?.split(' ')[0]}</span>
+                                            <span className="text-sm font-semibold text-on-surface dark:text-on-surface flex-1 truncate">{f.mealType}</span>
+                                            <span className="text-xs font-bold text-on-surface-variant dark:text-on-surface-variant truncate max-w-[80px]">{f.studentName?.split(' ')[0]}</span>
                                         </div>
                                     ))}
                                     {feedbacks.length === 0 && (
-                                        <div className="flex flex-col items-center justify-center h-full text-[#A0A0A0] space-y-2">
+                                        <div className="flex flex-col items-center justify-center h-full text-zinc-400 space-y-2">
                                             <Star size={30} className="opacity-30" />
                                             <p className="text-xs font-bold uppercase tracking-widest">No feedback yet</p>
                                         </div>
@@ -3346,30 +3405,31 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </div>
 
                             {/* Pending Issues Card */}
-                            <div className="flex flex-col h-[380px] bg-white dark:bg-[#16162A] rounded-2xl border border-[#EEEEEE] dark:border-[#1E1E35] p-5 shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-none">
+                            <div className="flex flex-col h-[380px] bg-surface dark:bg-surface rounded-2xl border border-outline/20 dark:border-outline/20 p-5 shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-none">
                                 <div className="flex justify-between items-center mb-4">
-                                    <h3 className="font-heading font-bold text-[#0D0D0D] dark:text-[#F0F0FF] text-base">Pending Issues</h3>
-                                    <button onClick={() => setActiveTab('proofs')} className="text-xs font-bold text-[#2E7D32] dark:text-[#7C3AED] hover:underline">View All</button>
+                                    <h3 className="font-heading font-bold text-on-surface dark:text-on-surface text-base">Pending Issues</h3>
+                                    <button onClick={() => setActiveTab('proofs')} className="text-xs font-bold text-primary dark:text-primary hover:underline">View All</button>
                                 </div>
                                 <div className="space-y-3 overflow-y-auto flex-grow scrollbar-hide pr-1">
                                     {isLoadingProofs ? (
-                                        [1, 2, 3].map(i => <div key={i} className="h-20 w-full bg-[#FFF8E1] dark:bg-[#2A2210] animate-pulse rounded-xl border border-[#F57F17]/20" />)
-                                    ) : proofs.filter(p => !p.status || p.status === 'Pending').slice(0, 5).map(p => (
-                                        <div key={p.id} className="p-3 rounded-xl border transition-colors bg-[#FFF8E1] border-[#F57F17]/20 dark:bg-[#2A2210] dark:border-[#FBBF24]/20 hover:border-[#F57F17]/40 dark:hover:border-[#FBBF24]/40">
-                                            <div className="flex justify-between items-start">
-                                                <div>
-                                                    <p className="font-semibold text-[#F57F17] dark:text-[#FBBF24] text-sm mb-0.5">{p.session} · {p.date}</p>
-                                                    <p className="text-xs font-medium text-[#6B6B6B] dark:text-[#8B8BAD]">{p.studentName}</p>
+                                        [1, 2, 3].map(i => <div key={i} className="h-20 w-full bg-surface-container animate-pulse rounded-xl border border-outline/20" />)
+                                    ) : proofs.filter(p => !p.status || p.status === 'Pending').length === 0 ? (
+                                        <div className="flex flex-col items-center justify-center h-full text-on-surface-variant space-y-2 py-8">
+                                            <Check size={28} className="text-primary" />
+                                            <p className="text-xs font-bold uppercase tracking-widest text-on-surface">All issues resolved</p>
+                                        </div>
+                                    ) : (
+                                        proofs.filter(p => !p.status || p.status === 'Pending').slice(0, 5).map(p => (
+                                            <div key={p.id} className="p-3 rounded-xl border transition-colors bg-surface-container border-outline/20 hover:border-primary/40">
+                                                <div className="flex justify-between items-start">
+                                                    <div>
+                                                        <p className="font-semibold text-primary text-sm mb-0.5">{p.session} · {p.date}</p>
+                                                        <p className="text-xs font-medium text-on-surface-variant">{p.studentName}</p>
+                                                    </div>
+                                                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/30">Pending</span>
                                                 </div>
-                                                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-[#FFF8E1] dark:bg-[#2A2210] text-[#F57F17] dark:text-[#FBBF24] border border-[#F57F17]/30 dark:border-[#FBBF24]/30">Pending</span>
                                             </div>
-                                        </div>
-                                    ))}
-                                    {proofs.filter(p => !p.status || p.status === 'Pending').length === 0 && (
-                                        <div className="flex flex-col items-center justify-center h-full text-[#A0A0A0] space-y-2">
-                                            <Check size={28} className="opacity-40 text-[#2E7D32] dark:text-[#4ADE80]" />
-                                            <p className="text-xs font-bold uppercase tracking-widest">All issues resolved</p>
-                                        </div>
+                                        ))
                                     )}
                                 </div>
                             </div>
@@ -3383,7 +3443,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                     <div className="space-y-6 max-w-4xl">
                         <div className="flex items-center justify-between flex-wrap gap-4">
                             <div>
-                                <h2 className="text-2xl font-heading font-black text-dark dark:text-white tracking-tight flex items-center gap-3">
+                                <h2 className="text-2xl font-heading font-black text-dark text-on-surface tracking-tight flex items-center gap-3">
                                     <Trophy size={28} className="text-amber-500" />
                                     Mess Rating Leaderboard
                                 </h2>
@@ -3399,7 +3459,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </div>
 
                         {leaderboardData.length === 0 ? (
-                            <div className="text-center py-20 border-2 border-dashed border-zinc-200 dark:border-white/5 rounded-[40px]">
+                            <div className="text-center py-20 border-2 border-dashed border-outline/20 rounded-[40px]">
                                 <Trophy size={40} className="mx-auto text-zinc-300 mb-4 opacity-50" />
                                 <p className="text-sm font-black text-zinc-400 uppercase tracking-[0.2em]">
                                     No ratings data yet
@@ -3417,24 +3477,24 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             className={`p-5 rounded-2xl border flex items-center gap-4 transition-all hover:shadow-md ${index === 0
                                                 ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-500/30'
                                                 : index === 1
-                                                    ? 'bg-zinc-50 dark:bg-white/5 border-zinc-200 dark:border-white/10'
+                                                    ? 'bg-zinc-50 dark:bg-surface/5 border-outline/20'
                                                     : index === 2
                                                         ? 'bg-orange-50 dark:bg-orange-900/10 border-orange-200 dark:border-orange-500/20'
-                                                        : 'bg-white dark:bg-[#16162A] border-zinc-200 dark:border-white/10'
+                                                        : 'bg-surface dark:bg-surface border-outline/20'
                                                 }`}>
                                             <div className="text-2xl w-10 text-center flex-shrink-0">
                                                 {medal}
                                             </div>
                                             <div className="flex-1 min-w-0">
                                                 <div className="flex items-center gap-2 mb-2 flex-wrap">
-                                                    <p className="font-heading font-black text-dark dark:text-white tracking-tight">
+                                                    <p className="font-heading font-black text-dark text-on-surface tracking-tight">
                                                         {item.hostel}
                                                     </p>
                                                     <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-primary/10 text-primary uppercase tracking-widest">
                                                         {item.messType}
                                                     </span>
                                                 </div>
-                                                <div className="w-full h-2 bg-zinc-200 dark:bg-white/10 rounded-full overflow-hidden">
+                                                <div className="w-full h-2 bg-zinc-200 dark:bg-surface/10 rounded-full overflow-hidden">
                                                     <div
                                                         className={`h-full rounded-full transition-all duration-500 ${barColor}`}
                                                         style={{ width: `${barWidth}%` }}
@@ -3463,14 +3523,22 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             case 'menus':
                 return (
                     <div className="space-y-8 max-w-4xl">
-                        <Card className="border border-success/30 bg-success/10  shadow-[0_0_15px_rgba(34,197,94,0.05)]">
-                            <h3 className="font-heading font-semibold text-success mb-2 flex items-center gap-3 text-lg tracking-tight">
-                                <FileSpreadsheet size={24} /> Bulk Upload CSV/Excel
-                            </h3>
-                            <p className="text-sm text-success/80 mb-6 font-medium">
-                                Expected Columns: Date, Breakfast, Lunch, Snacks, Dinner.
-                            </p>
-                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                        <Card className="bg-surface border border-outline/30 shadow-card">
+                            <div className="flex items-center gap-3 mb-2">
+                                <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                                    <FileSpreadsheet size={20} />
+                                </div>
+                                <div>
+                                    <h3 className="font-heading font-bold text-on-surface text-lg tracking-tight">
+                                        Bulk Upload Menu (CSV / Excel)
+                                    </h3>
+                                    <p className="text-xs text-on-surface-variant font-medium">
+                                        Expected columns: Date, Breakfast, Lunch, Snacks, Dinner.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 my-6">
                                 <Select
                                     label="Month"
                                     value={csvMonth}
@@ -3484,7 +3552,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     options={yearOptions}
                                 />
                                 <Select
-                                    label="Target"
+                                    label="Target Hostel"
                                     value={uploadHostel}
                                     onChange={setUploadHostel}
                                     options={getHostelOptions()}
@@ -3496,41 +3564,73 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     options={getMessTypeOptions()}
                                 />
                             </div>
-                            <div className="flex flex-col sm:flex-row gap-4 items-center">
-                                <label className="flex-1 w-full flex items-center justify-center p-4 border border-dashed border-success/40 rounded-xl cursor-pointer hover:bg-success/10 dark:hover:bg-success/20 transition-colors bg-zinc-50 dark:bg-black/20 backdrop-blur-sm">
+
+                            {/* Modern Dropzone */}
+                            <div className="flex flex-col sm:flex-row gap-4 items-stretch sm:items-center">
+                                <label className="flex-1 flex flex-col items-center justify-center p-6 border-2 border-dashed border-outline/50 hover:border-primary/60 rounded-2xl cursor-pointer bg-surface-container/50 hover:bg-surface-container transition-all group text-center min-h-[100px]">
                                     <input
                                         type="file"
                                         accept=".csv, .xlsx"
                                         onChange={(e) => setCsvFile(e.target.files[0])}
                                         className="hidden"
                                     />
-                                    <span className="text-sm font-semibold text-success">
-                                        {csvFile ? csvFile.name : 'Choose File to Upload'}
+                                    <FileSpreadsheet size={24} className="text-primary mb-2 group-hover:scale-110 transition-transform" />
+                                    <span className="text-sm font-semibold text-on-surface">
+                                        {csvFile ? csvFile.name : 'Click or drag a CSV / Excel file here'}
+                                    </span>
+                                    <span className="text-xs text-on-surface-variant mt-0.5">
+                                        {csvFile ? `${Math.round(csvFile.size / 1024)} KB selected` : 'Supports .csv and .xlsx files'}
                                     </span>
                                 </label>
                                 {csvFile && (
-                                    <Button onClick={processCSV} loading={uploadingMenu} className="w-full sm:w-auto py-4 px-8 bg-success text-white hover:bg-green-600">
-                                        Confirm
+                                    <Button
+                                        onClick={processCSV}
+                                        loading={uploadingMenu}
+                                        className="w-full sm:w-auto py-4 px-8 min-h-[48px]"
+                                    >
+                                        Upload & Apply
                                     </Button>
                                 )}
                             </div>
                         </Card>
 
-                        {/* Global Food Limits Card - Unified Entry Point */}
-                        <Card className="bg-white dark:bg-[#16162A] border-t-4 border-t-amber-500 border border-amber-500/20 shadow-sm overflow-hidden">
+                        {/* Global / Hostel-Specific Food Limits Card */}
+                        <Card className="bg-surface dark:bg-surface border-t-4 border-t-amber-500 border border-amber-500/20 shadow-sm overflow-hidden">
                             <div className="p-6">
-                                <h3 className="font-heading font-black text-[#0D0D0D] dark:text-white mb-2 flex items-center gap-3 text-lg tracking-tight">
-                                    <Utensils size={24} className="text-amber-500" /> Publish Mess Service Instructions
-                                </h3>
-                                <p className="text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-widest mb-6">
-                                    General guidelines and food quantity limits for students.
-                                </p>
+                                <div className="flex flex-col sm:flex-row gap-4 sm:items-center justify-between mb-4">
+                                    <div>
+                                        <h3 className="font-heading font-black text-on-surface text-on-surface mb-1 flex items-center gap-3 text-lg tracking-tight">
+                                            <Utensils size={24} className="text-amber-500" /> Publish Mess Service Instructions
+                                        </h3>
+                                        <p className="text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-widest">
+                                            General guidelines and food quantity limits for students.
+                                        </p>
+                                    </div>
+                                    <div className="w-full sm:w-72">
+                                        <Select
+                                            label="Target Hostel / Group"
+                                            value={instructionHostel}
+                                            onChange={handleInstructionHostelChange}
+                                            options={getHostelOptions(true)}
+                                        />
+                                    </div>
+                                </div>
                                 <div className="space-y-4">
+                                    <div className="flex items-center justify-between text-xs text-on-surface-variant font-medium pb-1">
+                                        <span>Editing instructions for:</span>
+                                        <span className="font-bold text-amber-500">
+                                            {instructionHostel === 'ALL'
+                                                ? 'All Hostels'
+                                                : instructionHostel.startsWith('GROUP:')
+                                                    ? `Hostel Group: ${instructionHostel.replace('GROUP:', '')}`
+                                                    : `Hostel: ${instructionHostel}`}
+                                        </span>
+                                    </div>
                                     <textarea
                                         value={editFoodLimits}
                                         onChange={(e) => setEditFoodLimits(e.target.value)}
                                         placeholder="Enter all service instructions and food limits here..."
-                                        className="w-full p-5 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-2xl text-sm outline-none focus:border-amber-500 h-[400px] resize-none transition-all leading-relaxed"
+                                        className="w-full p-5 bg-zinc-100 dark:bg-black/40 border border-outline/20 rounded-2xl text-sm outline-none focus:border-amber-500 h-[400px] resize-none transition-all leading-relaxed"
                                     />
                                     <div className="flex justify-end">
                                         <Button
@@ -3538,15 +3638,58 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 setConfirmModal({
                                                     isOpen: true,
                                                     title: 'Publish Instructions?',
-                                                    message: 'These instructions will be visible to all students immediately.',
+                                                    message: instructionHostel === 'ALL'
+                                                        ? 'These instructions will be visible to students in ALL hostels immediately.'
+                                                        : `These instructions will be visible to students in ${instructionHostel.replace('GROUP:', 'group ')} immediately.`,
                                                     isDestructive: false,
                                                     onConfirm: async () => {
                                                         setConfirmModal(prev => ({ ...prev, isOpen: false }));
-                                                        await onUpdateConfig({ foodLimits: editFoodLimits });
+                                                        try {
+                                                            if (instructionHostel === 'ALL') {
+                                                                await setDoc(doc(db, 'artifacts', appId, 'config', 'settings'), {
+                                                                    foodLimits: editFoodLimits,
+                                                                    updatedAt: serverTimestamp()
+                                                                }, { merge: true });
+                                                                await onUpdateConfig({ foodLimits: editFoodLimits });
+                                                            } else if (instructionHostel.startsWith('GROUP:')) {
+                                                                const groupName = instructionHostel.replace('GROUP:', '');
+                                                                const group = config?.hostelGroups?.find(g => g.name === groupName);
+                                                                const memberHostels = group ? group.hostels : [];
+                                                                const updatedByHostel = { ...(config?.foodLimitsByHostel || {}) };
+                                                                updatedByHostel[instructionHostel] = editFoodLimits;
+                                                                memberHostels.forEach(h => {
+                                                                    updatedByHostel[h] = editFoodLimits;
+                                                                });
+                                                                await setDoc(doc(db, 'artifacts', appId, 'config', 'settings'), {
+                                                                    foodLimitsByHostel: updatedByHostel,
+                                                                    updatedAt: serverTimestamp()
+                                                                }, { merge: true });
+                                                                await onUpdateConfig({ foodLimitsByHostel: updatedByHostel });
+                                                            } else {
+                                                                const updatedByHostel = {
+                                                                    ...(config?.foodLimitsByHostel || {}),
+                                                                    [instructionHostel]: editFoodLimits
+                                                                };
+                                                                await setDoc(doc(db, 'artifacts', appId, 'config', 'settings'), {
+                                                                    foodLimitsByHostel: updatedByHostel,
+                                                                    updatedAt: serverTimestamp()
+                                                                }, { merge: true });
+                                                                await onUpdateConfig({ foodLimitsByHostel: updatedByHostel });
+                                                            }
+                                                            setSuccessModal({
+                                                                isOpen: true,
+                                                                title: "Instructions Published!",
+                                                                message: "Mess service instructions have been saved and published successfully."
+                                                            });
+                                                            toast.success("Instructions published successfully!");
+                                                        } catch (err) {
+                                                            console.error(err);
+                                                            toast.error("Failed to publish instructions");
+                                                        }
                                                     }
                                                 });
                                             }}
-                                            className="bg-amber-500 text-white px-10 py-3 rounded-xl shadow-lg shadow-amber-500/20 hover:scale-105 active:scale-95 transition-all text-sm font-black uppercase tracking-widest"
+                                            className="w-full sm:w-auto bg-amber-500 text-white px-6 sm:px-8 py-3 rounded-xl shadow-lg shadow-amber-500/20 hover:scale-[1.02] active:scale-95 transition-all text-sm font-black uppercase tracking-widest max-w-full"
                                             icon={Save}
                                         >
                                             Publish Instructions
@@ -3556,9 +3699,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </div>
                         </Card>
 
-                        <Card className="bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 shadow-sm">
-                            <h3 className="font-heading font-bold text-[#0D0D0D] dark:text-white mb-6 flex items-center gap-3 text-lg tracking-tight">
-                                <Calendar size={24} className="text-[#2E7D32] dark:text-[#7C3AED]" /> Manual Entry
+                        <Card className="bg-surface dark:bg-surface border border-outline/20 shadow-sm">
+                            <h3 className="font-heading font-bold text-on-surface text-on-surface mb-6 flex items-center gap-3 text-lg tracking-tight">
+                                <Calendar size={24} className="text-primary dark:text-primary" /> Manual Entry
                             </h3>
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
                                 <div>
@@ -3567,7 +3710,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         type="date"
                                         value={menuDate}
                                         onChange={(e) => setMenuDate(e.target.value)}
-                                        className="w-full p-3 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/20 text-zinc-900 dark:text-white transition-colors"
+                                        className="w-full p-3 bg-zinc-100 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface transition-colors"
                                     />
                                 </div>
                                 <Select
@@ -3595,45 +3738,46 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </div>
                             <div className="space-y-6">
                                 {MEAL_ORDER.map(meal => {
-                                    const mealColors = {
-                                        Breakfast: 'bg-primary/10 border-primary/20 text-primary-light',
-                                        Lunch: 'bg-green-500/10 border-green-500/20 text-green-400',
-                                        Snacks: 'bg-orange-500/10 border-orange-500/20 text-orange-400',
-                                        Dinner: 'bg-purple-500/10 border-purple-500/20 text-purple-400'
-                                    };
-                                    const mealBtnColors = {
-                                        Breakfast: 'bg-primary text-white hover:brightness-110 shadow-lg shadow-primary/20 border-primary/20',
-                                        Lunch: 'bg-green-600 text-white hover:bg-green-700 shadow-lg shadow-green-600/20 border-green-600/20',
-                                        Snacks: 'bg-orange-600 text-white hover:bg-orange-700 shadow-lg shadow-orange-600/20 border-orange-600/20',
-                                        Dinner: 'bg-purple-600 text-white hover:bg-purple-700 shadow-lg shadow-purple-600/20 border-purple-600/20'
-                                    };
                                     return (
-                                        <div key={meal} className={`p-4 border rounded-2xl backdrop-blur-lg shadow-inner ${mealColors[meal]}`}>
-                                            <div className="flex justify-between items-center mb-4">
-                                                <span className="font-heading font-semibold tracking-wide drop-shadow-sm">{meal}</span>
+                                        <div key={meal} className="p-4 sm:p-5 bg-surface-container/40 border border-outline/30 rounded-2xl shadow-sm space-y-3">
+                                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1 border-b border-outline/20">
+                                                <div className="flex items-center gap-2">
+                                                    <span className="w-2.5 h-2.5 rounded-full bg-primary" />
+                                                    <span className="font-heading font-bold text-on-surface text-base">{meal}</span>
+                                                </div>
                                                 <Button
                                                     onClick={() => updateMenuSession(meal)}
-                                                    className={`text-xs py-2 px-5 font-black uppercase tracking-widest transition-all hover:scale-105 active:scale-95 ${mealBtnColors[meal]}`}
+                                                    className="w-full sm:w-auto text-xs py-2 px-4 uppercase tracking-wider min-h-[40px]"
                                                     icon={Save}
                                                 >
                                                     Save {meal}
                                                 </Button>
                                             </div>
-                                            <div className="space-y-4">
+                                            <div>
                                                 <textarea
                                                     value={menuInputs[meal.toLowerCase()]}
                                                     onChange={(e) => setMenuInputs({ ...menuInputs, [meal.toLowerCase()]: e.target.value })}
-                                                    placeholder={`Enter ${meal} menu items...`}
-                                                    className="w-full p-4 bg-white/50 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl h-32 resize-none outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/20 text-zinc-900 dark:text-white placeholder-zinc-500 transition-colors shadow-inner"
+                                                    placeholder={`Enter ${meal} menu items (one per line)...`}
+                                                    className="w-full p-3.5 bg-surface border border-outline/30 rounded-xl min-h-[110px] resize-y outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-on-surface text-sm placeholder:text-on-surface-variant/50 transition-all leading-relaxed"
                                                 />
                                             </div>
                                         </div>
-                                    )
+                                    );
                                 })}
                             </div>
 
 
                         </Card >
+
+                        {/* Special Meal Days & Highlights Manager */}
+                        <SpecialMealScheduleManager
+                            config={config}
+                            onUpdateConfig={onUpdateConfig}
+                            getHostelOptions={getHostelOptions}
+                            db={db}
+                            appId={appId}
+                            setSuccessModal={setSuccessModal}
+                        />
 
                         {/* Advance Mess Closure Scheduling */}
                         <Card className="bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-500/20 mt-4">
@@ -3654,7 +3798,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         value={closureStartDate}
                                         onChange={(e) => setClosureStartDate(e.target.value)}
                                         min={new Date().toLocaleDateString('en-CA')}
-                                        className="w-full p-3 bg-white dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-amber-500 text-dark dark:text-white"
+                                        className="w-full p-3 bg-surface dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-amber-500 text-dark text-on-surface"
                                     />
                                 </div>
                                 <div>
@@ -3666,7 +3810,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         value={closureEndDate}
                                         onChange={(e) => setClosureEndDate(e.target.value)}
                                         min={closureStartDate}
-                                        className="w-full p-3 bg-white dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-amber-500 text-dark dark:text-white"
+                                        className="w-full p-3 bg-surface dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-amber-500 text-dark text-on-surface"
                                     />
                                 </div>
                             </div>
@@ -3679,7 +3823,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     value={closureReason}
                                     onChange={(e) => setClosureReason(e.target.value)}
                                     placeholder="Holiday / Special Event"
-                                    className="w-full p-3 bg-white dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-amber-500 text-dark dark:text-white"
+                                    className="w-full p-3 bg-surface dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-amber-500 text-dark text-on-surface"
                                 />
                             </div>
                             <Button
@@ -3692,8 +3836,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </Card>
 
                         {/* Closure History */}
-                        <Card className="bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 mt-4">
-                            <h3 className="font-heading font-bold text-lg text-dark dark:text-white mb-2 flex items-center gap-2">
+                        <Card className="bg-surface dark:bg-surface border border-outline/20 mt-4">
+                            <h3 className="font-heading font-bold text-lg text-dark text-on-surface mb-2 flex items-center gap-2">
                                 <Calendar size={20} className="text-primary" />
                                 Scheduled Closures History
                             </h3>
@@ -3723,7 +3867,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         type="date"
                                         value={closureDateFrom}
                                         onChange={(e) => setClosureDateFrom(e.target.value)}
-                                        className="w-full p-2.5 bg-zinc-50 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-primary text-sm text-dark dark:text-white"
+                                        className="w-full p-2.5 bg-zinc-50 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary text-sm text-dark text-on-surface"
                                     />
                                 </div>
                                 <div>
@@ -3734,7 +3878,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         type="date"
                                         value={closureDateTo}
                                         onChange={(e) => setClosureDateTo(e.target.value)}
-                                        className="w-full p-2.5 bg-zinc-50 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-primary text-sm text-dark dark:text-white"
+                                        className="w-full p-2.5 bg-zinc-50 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary text-sm text-dark text-on-surface"
                                     />
                                 </div>
                             </div>
@@ -3756,7 +3900,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             {isLoadingClosures ? (
                                 <div className="space-y-2">
                                     {[1, 2, 3].map(i => (
-                                        <div key={i} className="h-12 w-full bg-zinc-100 dark:bg-white/5 animate-pulse rounded-xl" />
+                                        <div key={i} className="h-12 w-full bg-zinc-100 dark:bg-surface/5 animate-pulse rounded-xl" />
                                     ))}
                                 </div>
                             ) : (() => {
@@ -3770,7 +3914,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
                                 if (filtered.length === 0) {
                                     return (
-                                        <div className="text-center py-8 border-2 border-dashed border-zinc-200 dark:border-white/5 rounded-2xl">
+                                        <div className="text-center py-8 border-2 border-dashed border-outline/20 rounded-2xl">
                                             <p className="text-xs font-black text-zinc-400 uppercase tracking-widest">
                                                 No closures found
                                             </p>
@@ -3781,10 +3925,10 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 const today = new Date().toLocaleDateString('en-CA');
 
                                 return (
-                                    <div className="overflow-x-auto rounded-2xl border border-zinc-200 dark:border-white/10">
+                                    <div className="overflow-x-auto rounded-2xl border border-outline/20">
                                         <table className="w-full text-left border-collapse">
                                             <thead>
-                                                <tr className="border-b border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-black/20">
+                                                <tr className="border-b border-outline/20 bg-zinc-50 dark:bg-black/20">
                                                     <th className="p-4 text-xs font-black text-zinc-400 uppercase tracking-widest">
                                                         Date
                                                     </th>
@@ -3810,8 +3954,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                     const isPast = c.date < today;
                                                     const isToday = c.date === today;
                                                     return (
-                                                        <tr key={c.id} className="hover:bg-zinc-50 dark:hover:bg-white/5 transition-colors">
-                                                            <td className="p-4 text-sm font-bold text-dark dark:text-white">
+                                                        <tr key={c.id} className="hover:bg-zinc-50 dark:hover:bg-surface/5 transition-colors">
+                                                            <td className="p-4 text-sm font-bold text-dark text-on-surface">
                                                                 {c.date}
                                                                 {isToday && (
                                                                     <span className="ml-2 text-[9px] font-black text-primary uppercase bg-primary/10 px-1.5 py-0.5 rounded-full">
@@ -3829,7 +3973,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                                 {c.reason || 'Holiday / Special Event'}
                                                             </td>
                                                             <td className="p-4">
-                                                                <span className={`text-[10px] font-black px-2 py-1 rounded-full uppercase tracking-wider ${isPast ? 'bg-zinc-100 dark:bg-white/5 text-zinc-400' : isToday ? 'bg-primary/10 text-primary' : 'bg-red-50 dark:bg-red-900/20 text-red-500'}`}>
+                                                                <span className={`text-[10px] font-black px-2 py-1 rounded-full uppercase tracking-wider ${isPast ? 'bg-zinc-100 dark:bg-surface/5 text-zinc-400' : isToday ? 'bg-primary/10 text-primary' : 'bg-red-50 dark:bg-red-900/20 text-red-500'}`}>
                                                                     {isPast ? 'Past' : isToday ? 'Today' : 'Scheduled'}
                                                                 </span>
                                                             </td>
@@ -3869,9 +4013,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
                 return (
                     <div className="space-y-8 max-w-4xl">
-                        <Card className="bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 shadow-sm p-6 rounded-[32px]">
-                            <h3 className="font-heading font-black text-[#0D0D0D] dark:text-white mb-6 flex items-center gap-3 text-xl tracking-tight">
-                                <PlusCircle size={28} className="text-[#2E7D32] dark:text-[#7C3AED]" /> Create New Notice
+                        <Card className="bg-surface dark:bg-surface border border-outline/20 shadow-sm p-6 rounded-[32px]">
+                            <h3 className="font-heading font-black text-on-surface text-on-surface mb-6 flex items-center gap-3 text-xl tracking-tight">
+                                <PlusCircle size={28} className="text-primary dark:text-primary" /> Create New Notice
                             </h3>
                             <div className="space-y-6">
                                 <div className="space-y-2">
@@ -3881,7 +4025,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         value={noticeTitle}
                                         onChange={(e) => setNoticeTitle(e.target.value)}
                                         placeholder="Urgent Menu Change / Water Supply Update..."
-                                        className="w-full p-4 bg-zinc-50 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-2xl outline-none focus:border-[#2E7D32] dark:focus:border-[#7C3AED] focus:ring-4 focus:ring-[#2E7D32]/5 text-zinc-900 dark:text-white placeholder-zinc-400 transition-all shadow-inner"
+                                        className="w-full p-4 bg-zinc-50 dark:bg-black/40 border border-outline/20 rounded-2xl outline-none focus:border-primary dark:focus:border-primary focus:ring-4 focus:ring-primary/5 text-zinc-900 text-on-surface placeholder-zinc-400 transition-all shadow-inner"
                                     />
                                 </div>
                                 <div className="space-y-2">
@@ -3890,7 +4034,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         value={noticeMessage}
                                         onChange={(e) => setNoticeMessage(e.target.value)}
                                         placeholder="Write your announcement here..."
-                                        className="w-full p-4 bg-zinc-50 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-2xl h-36 resize-none outline-none focus:border-[#2E7D32] dark:focus:border-[#7C3AED] focus:ring-4 focus:ring-[#2E7D32]/5 text-zinc-900 dark:text-white placeholder-zinc-400 transition-all shadow-inner"
+                                        className="w-full p-4 bg-zinc-50 dark:bg-black/40 border border-outline/20 rounded-2xl h-36 resize-none outline-none focus:border-primary dark:focus:border-primary focus:ring-4 focus:ring-primary/5 text-zinc-900 text-on-surface placeholder-zinc-400 transition-all shadow-inner"
                                     />
                                 </div>
 
@@ -3901,11 +4045,11 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         value={noticeExpiry}
                                         onChange={(e) => setNoticeExpiry(e.target.value)}
                                         min={new Date().toLocaleDateString('en-CA')}
-                                        className="w-full p-4 bg-zinc-50 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-2xl outline-none focus:border-[#2E7D32] dark:focus:border-[#7C3AED] focus:ring-4 focus:ring-[#2E7D32]/5 text-zinc-900 dark:text-white transition-all shadow-inner"
+                                        className="w-full p-4 bg-zinc-50 dark:bg-black/40 border border-outline/20 rounded-2xl outline-none focus:border-primary dark:focus:border-primary focus:ring-4 focus:ring-primary/5 text-zinc-900 text-on-surface transition-all shadow-inner"
                                     />
                                 </div>
 
-                                <div className="space-y-6 p-6 bg-zinc-50 dark:bg-black/20 rounded-3xl border border-zinc-200 dark:border-white/5">
+                                <div className="space-y-6 p-6 bg-zinc-50 dark:bg-black/20 rounded-3xl border border-outline/20">
                                     {/* Targeted Hostels */}
                                     <div>
                                         <div className="flex justify-between items-center mb-4">
@@ -3913,7 +4057,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             {!isMiniAdmin && (
                                                 <button
                                                     onClick={() => setNoticeHostels(['ALL'])}
-                                                    className="text-[10px] font-black text-[#2E7D32] dark:text-[#A78BFA] uppercase tracking-widest hover:underline"
+                                                    className="text-[10px] font-black text-primary dark:text-primary uppercase tracking-widest hover:underline"
                                                 >
                                                     Broadcast to All
                                                 </button>
@@ -3927,8 +4071,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         setNoticeHostels(['ALL']);
                                                     }}
                                                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${noticeHostels.includes('ALL')
-                                                        ? 'bg-[#2E7D32] text-white border-[#2E7D32] shadow-md shadow-[#2E7D32]/20'
-                                                        : 'bg-white dark:bg-white/5 text-zinc-500 border-zinc-200 dark:border-white/10 hover:border-[#2E7D32]/30'
+                                                        ? 'bg-primary text-white border-primary shadow-md shadow-primary/20/20'
+                                                        : 'bg-surface dark:bg-surface/5 text-zinc-500 border-outline/20 hover:border-primary/30'
                                                         }`}
                                                 >
                                                     All Hostels
@@ -3948,8 +4092,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         setNoticeHostels(next.length === 0 ? ['ALL'] : next);
                                                     }}
                                                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${noticeHostels.includes(`GROUP:${group.name}`)
-                                                        ? 'bg-[#2E7D32] text-white border-[#2E7D32] shadow-md shadow-[#2E7D32]/20'
-                                                        : 'bg-white dark:bg-white/5 text-zinc-500 border-zinc-200 dark:border-white/10 hover:border-[#2E7D32]/30'
+                                                        ? 'bg-primary text-white border-primary shadow-md shadow-primary/20/20'
+                                                        : 'bg-surface dark:bg-surface/5 text-zinc-500 border-outline/20 hover:border-primary/30'
                                                         }`}
                                                 >
                                                     {group.name}
@@ -3969,7 +4113,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                     }}
                                                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${noticeHostels.includes(hostel)
                                                         ? 'bg-primary text-white border-primary shadow-md shadow-primary/20'
-                                                        : 'bg-white dark:bg-white/5 text-zinc-500 border-zinc-200 dark:border-white/10 hover:border-primary/30'
+                                                        : 'bg-surface dark:bg-surface/5 text-zinc-500 border-outline/20 hover:border-primary/30'
                                                         }`}
                                                 >
                                                     {hostel}
@@ -3984,7 +4128,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             <label className="block text-[10px] font-black text-zinc-500 dark:text-zinc-400 uppercase tracking-[0.2em]">Target Mess Types</label>
                                             <button
                                                 onClick={() => setNoticeMessTypes(['ALL'])}
-                                                className="text-[10px] font-black text-[#2E7D32] dark:text-[#A78BFA] uppercase tracking-widest hover:underline"
+                                                className="text-[10px] font-black text-primary dark:text-primary uppercase tracking-widest hover:underline"
                                             >
                                                 Select All
                                             </button>
@@ -3993,8 +4137,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             <button
                                                 onClick={() => setNoticeMessTypes(['ALL'])}
                                                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${noticeMessTypes.includes('ALL')
-                                                    ? 'bg-[#2E7D32] text-white border-[#2E7D32] shadow-md shadow-[#2E7D32]/20'
-                                                    : 'bg-white dark:bg-white/5 text-zinc-500 border-zinc-200 dark:border-white/10 hover:border-[#2E7D32]/30'
+                                                    ? 'bg-primary text-white border-primary shadow-md shadow-primary/20/20'
+                                                    : 'bg-surface dark:bg-surface/5 text-zinc-500 border-outline/20 hover:border-primary/30'
                                                     }`}
                                             >
                                                 All Types
@@ -4012,8 +4156,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         setNoticeMessTypes(next.length === 0 ? ['ALL'] : next);
                                                     }}
                                                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${noticeMessTypes.includes(type)
-                                                        ? 'bg-[#2E7D32] text-white border-[#2E7D32] shadow-md shadow-[#2E7D32]/20'
-                                                        : 'bg-white dark:bg-white/5 text-zinc-500 border-zinc-200 dark:border-white/10 hover:border-[#2E7D32]/30'
+                                                        ? 'bg-primary text-white border-primary shadow-md shadow-primary/20/20'
+                                                        : 'bg-surface dark:bg-surface/5 text-zinc-500 border-outline/20 hover:border-primary/30'
                                                         }`}
                                                 >
                                                     {type}
@@ -4026,7 +4170,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 <Button
                                     onClick={createNotice}
                                     disabled={!noticeTitle.trim() || !noticeMessage.trim()}
-                                    className="w-full py-5 text-lg bg-[#2E7D32] dark:bg-[#7C3AED] text-white hover:scale-[1.01] active:scale-[0.99] transition-all shadow-xl shadow-[#2E7D32]/20 dark:shadow-[#7C3AED]/20 font-black"
+                                    className="w-full py-5 text-lg bg-primary dark:bg-primary text-white hover:scale-[1.01] active:scale-[0.99] transition-all shadow-xl shadow-primary/20/20 dark:shadow-primary/20/20 font-black"
                                 >
                                     Publish Broadcast
                                 </Button>
@@ -4034,11 +4178,11 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </Card>
 
                         <div className="space-y-4">
-                            <h3 className="font-heading font-bold text-[#0D0D0D] dark:text-white tracking-tight text-lg mb-2">Active Notices</h3>
+                            <h3 className="font-heading font-bold text-on-surface text-on-surface tracking-tight text-lg mb-2">Active Notices</h3>
                             {notices.map(notice => (
-                                <Card key={notice.id} className="flex justify-between items-start border border-zinc-200 dark:border-[#2E7D32]/30 bg-white dark:bg-[#16162A]/50 hover:bg-zinc-50 dark:hover:bg-[#16162A]/80 transition-colors">
+                                <Card key={notice.id} className="flex justify-between items-start border border-zinc-200 dark:border-primary/30 bg-surface dark:bg-surface/50 hover:bg-zinc-50 dark:hover:bg-surface-container/80 transition-colors">
                                     <div>
-                                        <h4 className="font-heading font-bold text-[#2E7D32] dark:text-[#A78BFA] text-lg tracking-tight">{notice.title}</h4>
+                                        <h4 className="font-heading font-bold text-primary dark:text-primary text-lg tracking-tight">{notice.title}</h4>
                                         <p className="text-sm text-zinc-600 dark:text-zinc-300 mt-2 whitespace-pre-wrap leading-relaxed max-w-2xl">{notice.message}</p>
                                         <div className="flex items-center justify-between mt-4">
                                             <p className="text-xs font-bold text-zinc-400 dark:text-zinc-500 uppercase tracking-widest">
@@ -4075,12 +4219,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                     <div className="space-y-6 max-w-7xl">
                         {/* Sub-tab Toggle */}
                         <div className="flex flex-wrap items-center justify-between gap-4">
-                            <div className="flex gap-2 p-1 bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 rounded-2xl w-fit shadow-sm">
+                            <div className="flex gap-2 p-1 bg-surface dark:bg-surface border border-outline/20 rounded-2xl w-fit shadow-sm">
                                 <button
                                     onClick={() => setFeedbackSubTab('ratings')}
                                     className={`px-5 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 flex items-center gap-2 ${feedbackSubTab === 'ratings'
-                                        ? 'bg-[#2E7D32] dark:bg-[#7C3AED] text-white shadow-md'
-                                        : 'text-zinc-500 dark:text-zinc-400 hover:text-[#2E7D32] dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10'
+                                        ? 'bg-primary dark:bg-primary text-white shadow-md'
+                                        : 'text-zinc-500 dark:text-zinc-400 hover:text-primary dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-surface/10'
                                         }`}
                                 >
                                     <Star size={16} /> Meal Ratings
@@ -4088,13 +4232,13 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 <button
                                     onClick={() => setFeedbackSubTab('suggestions')}
                                     className={`px-5 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 flex items-center gap-2 relative ${feedbackSubTab === 'suggestions'
-                                        ? 'bg-[#2E7D32] dark:bg-[#7C3AED] text-white shadow-md'
-                                        : 'text-zinc-500 dark:text-zinc-400 hover:text-[#2E7D32] dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10'
+                                        ? 'bg-primary dark:bg-primary text-white shadow-md'
+                                        : 'text-zinc-500 dark:text-zinc-400 hover:text-primary dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-surface/10'
                                         }`}
                                 >
                                     <MessageSquare size={16} /> Suggestions & Bugs
                                     {stats.pendingReports > 0 && (
-                                        <span className="absolute -top-1 -right-1 flex h-4 w-4 bg-error text-white text-[8px] font-black items-center justify-center rounded-full border-2 border-white dark:border-[#16162A]">
+                                        <span className="absolute -top-1 -right-1 flex h-4 w-4 bg-error text-white text-[8px] font-black items-center justify-center rounded-full border-2 border-white dark:border-outline/20">
                                             {stats.pendingReports}
                                         </span>
                                     )}
@@ -4103,12 +4247,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
                             <div className="flex flex-wrap items-center gap-3">
                                 {feedbackSubTab === 'ratings' ? (
-                                    <Button variant="secondary" onClick={() => exportToExcel(feedbacks, 'student_feedback')} disabled={feedbacks.length === 0} className="bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-white/20 font-bold shadow-none">
+                                    <Button variant="secondary" onClick={() => exportToExcel(feedbacks, 'student_feedback')} disabled={feedbacks.length === 0} className="bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20 font-bold shadow-none">
                                         <FileSpreadsheet size={16} className="mr-2" />
                                         Export Ratings
                                     </Button>
                                 ) : (
-                                    <Button variant="secondary" onClick={() => exportToExcel(reports, 'suggestions_bugs')} disabled={reports.length === 0} className="bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-white/20 font-bold shadow-none">
+                                    <Button variant="secondary" onClick={() => exportToExcel(reports, 'suggestions_bugs')} disabled={reports.length === 0} className="bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20 font-bold shadow-none">
                                         <FileSpreadsheet size={16} className="mr-2" />
                                         Export Reports
                                     </Button>
@@ -4117,14 +4261,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </div>
 
                         {/* Filter Bar */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-white dark:bg-[#16162A] p-5 rounded-3xl border border-zinc-200 dark:border-white/10 shadow-sm">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-surface dark:bg-surface p-5 rounded-3xl border border-outline/20 shadow-sm">
                             <div>
                                 <label className="block text-[10px] font-black text-zinc-500 dark:text-zinc-400 uppercase tracking-widest mb-2 ml-1">Filter by Date</label>
                                 <input
                                     type="date"
                                     value={feedbackDateFilter}
                                     onChange={(e) => setFeedbackDateFilter(e.target.value)}
-                                    className="w-full p-3 bg-zinc-50 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl text-sm outline-none focus:border-[#2E7D32] dark:focus:border-[#7C3AED] text-zinc-900 dark:text-white transition-all shadow-inner"
+                                    className="w-full p-3 bg-zinc-50 dark:bg-black/40 border border-outline/20 rounded-xl text-sm outline-none focus:border-primary dark:focus:border-primary text-zinc-900 text-on-surface transition-all shadow-inner"
                                 />
                             </div>
                             <Select
@@ -4143,7 +4287,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 <Button
                                     variant="secondary"
                                     onClick={() => { setFeedbackDateFilter(''); setFeedbackHostelFilter('ALL'); setFeedbackMessTypeFilter('ALL'); }}
-                                    className="w-full py-3 text-xs font-black uppercase tracking-widest text-zinc-500 hover:text-error bg-zinc-50 dark:bg-black/20 border-zinc-200 dark:border-white/10"
+                                    className="w-full py-3 text-xs font-black uppercase tracking-widest text-zinc-500 hover:text-error bg-zinc-50 dark:bg-black/20 border-outline/20"
                                 >
                                     <RefreshCw size={14} className="mr-2" /> Reset Filters
                                 </Button>
@@ -4160,9 +4304,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     const matchType = matchesSelection(f.messType, feedbackMessTypeFilter, config?.messTypeGroups, 'types');
                                     return matchDate && matchHostel && matchType;
                                 }).map(f => (
-                                    <Card key={f.id} className="flex flex-col bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 hover:border-[#2E7D32]/30 transition-all shadow-sm group">
+                                    <Card key={f.id} className="flex flex-col bg-surface dark:bg-surface border border-outline/20 hover:border-primary/30 transition-all shadow-sm group">
                                         <div className="flex justify-between items-start mb-4">
-                                            <div className="flex items-center gap-1.5 bg-zinc-100 dark:bg-black/40 px-2.5 py-1.5 rounded-xl border border-zinc-200 dark:border-white/10 shadow-inner">
+                                            <div className="flex items-center gap-1.5 bg-zinc-100 dark:bg-black/40 px-2.5 py-1.5 rounded-xl border border-outline/20 shadow-inner">
                                                 {[1, 2, 3, 4, 5].map(star => (
                                                     <Star
                                                         key={star}
@@ -4170,12 +4314,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         className={star <= f.rating ? 'text-warning fill-warning' : 'text-zinc-300 dark:text-zinc-600'}
                                                     />
                                                 ))}
-                                                <span className="text-xs font-black text-zinc-700 dark:text-white ml-1">{f.rating}</span>
+                                                <span className="text-xs font-black text-zinc-700 text-on-surface ml-1">{f.rating}</span>
                                             </div>
-                                            <Badge variant="secondary" className="bg-zinc-100 dark:bg-white/10 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-white/20 font-bold">{f.mealType}</Badge>
+                                            <Badge variant="secondary" className="bg-zinc-100 dark:bg-surface/10 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-white/20 font-bold">{f.mealType}</Badge>
                                         </div>
                                         <div className="mb-4">
-                                            <p className="font-heading font-black text-[#0D0D0D] dark:text-white text-base tracking-tight">{f.studentName || 'Anonymous Student'}</p>
+                                            <p className="font-heading font-black text-on-surface text-on-surface text-base tracking-tight">{f.studentName || 'Anonymous Student'}</p>
                                             <div className="flex items-center gap-2 mt-1">
                                                 <p className="text-xs font-bold text-zinc-500 dark:text-zinc-400">{f.hostel}</p>
                                                 <span className="w-1 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" />
@@ -4185,13 +4329,13 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         {f.comment && (
                                             <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed mb-4 italic line-clamp-3">"{f.comment}"</p>
                                         )}
-                                        <div className="mt-auto pt-4 border-t border-zinc-100 dark:border-white/5 flex items-center justify-between">
+                                        <div className="mt-auto pt-4 border-t border-outline/10 flex items-center justify-between">
                                             <p className="text-[10px] font-black text-zinc-400 dark:text-zinc-500 uppercase tracking-[0.2em]">{f.date}</p>
                                         </div>
                                     </Card>
                                 ))}
                                 {feedbacks.length === 0 && (
-                                    <div className="col-span-full text-center py-20 border-2 border-dashed border-zinc-200 dark:border-white/5 rounded-[40px] bg-white/50 dark:bg-transparent backdrop-blur-sm">
+                                    <div className="col-span-full text-center py-20 border-2 border-dashed border-outline/20 rounded-[40px] bg-surface/50 dark:bg-transparent backdrop-blur-sm">
                                         <Star size={40} className="mx-auto text-zinc-300 mb-4 opacity-50" />
                                         <p className="text-sm font-black text-zinc-400 uppercase tracking-[0.2em]">No feedback yet</p>
                                     </div>
@@ -4208,7 +4352,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     const matchType = matchesSelection(r.messType, feedbackMessTypeFilter, config?.messTypeGroups, 'types');
                                     return matchDate && matchHostel && matchType;
                                 }).map(r => (
-                                    <Card key={r.id} className="flex flex-col bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 hover:border-[#2E7D32]/30 transition-all shadow-sm group">
+                                    <Card key={r.id} className="flex flex-col bg-surface dark:bg-surface border border-outline/20 hover:border-primary/30 transition-all shadow-sm group">
                                         <div className="flex justify-between items-start mb-4">
                                             <Badge variant={r.status === 'Resolved' ? 'success' : 'warning'} className="font-black text-[9px] px-2 py-0.5">
                                                 {r.status ? r.status.toUpperCase() : 'PENDING'}
@@ -4220,12 +4364,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         <div className="mb-4">
                                             <p className="text-sm font-bold text-zinc-500 dark:text-zinc-400 truncate mb-1">{r.email}</p>
                                             <div className="flex items-center gap-2">
-                                                <p className="text-xs font-black text-[#2E7D32] dark:text-[#A78BFA] uppercase tracking-widest">{r.hostel}</p>
+                                                <p className="text-xs font-black text-primary dark:text-primary uppercase tracking-widest">{r.hostel}</p>
                                                 <span className="text-zinc-300 dark:text-zinc-700">/</span>
-                                                <p className="text-xs font-black text-[#2E7D32] dark:text-[#A78BFA] uppercase tracking-widest">{r.messType}</p>
+                                                <p className="text-xs font-black text-primary dark:text-primary uppercase tracking-widest">{r.messType}</p>
                                             </div>
                                         </div>
-                                        <div className="bg-zinc-50 dark:bg-black/20 p-4 rounded-2xl border border-zinc-100 dark:border-white/5 mb-4 flex-1">
+                                        <div className="bg-zinc-50 dark:bg-black/20 p-4 rounded-2xl border border-outline/10 mb-4 flex-1">
                                             <p className="text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed font-medium">
                                                 {r.description}
                                             </p>
@@ -4243,12 +4387,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <Button
                                                     onClick={() => resolveReport(r.id)}
                                                     variant="secondary"
-                                                    className="w-full py-2.5 bg-[#2E7D32]/5 border-[#2E7D32]/20 hover:bg-[#2E7D32]/10 text-[#2E7D32] shadow-none font-bold text-xs"
+                                                    className="w-full py-2.5 bg-primary/5 border-primary/20 hover:bg-primary/10 text-primary shadow-none font-bold text-xs"
                                                 >
                                                     <CheckCircle2 size={14} className="mr-2" /> Mark as Resolved
                                                 </Button>
                                             ) : (
-                                                <div className="flex items-center justify-center gap-2 py-2 px-4 bg-zinc-50 dark:bg-white/5 rounded-xl border border-zinc-100 dark:border-white/5">
+                                                <div className="flex items-center justify-center gap-2 py-2 px-4 bg-zinc-50 dark:bg-surface/5 rounded-xl border border-outline/10">
                                                     <CheckCircle2 size={14} className="text-zinc-400" />
                                                     <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest">Case Resolved</span>
                                                 </div>
@@ -4257,7 +4401,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     </Card>
                                 ))}
                                 {reports.length === 0 && (
-                                    <div className="col-span-full text-center py-20 border-2 border-dashed border-zinc-200 dark:border-white/5 rounded-[40px] bg-white/50 dark:bg-transparent backdrop-blur-sm">
+                                    <div className="col-span-full text-center py-20 border-2 border-dashed border-outline/20 rounded-[40px] bg-surface/50 dark:bg-transparent backdrop-blur-sm">
                                         <MessageSquare size={40} className="mx-auto text-zinc-300 mb-4 opacity-50" />
                                         <p className="text-sm font-black text-zinc-400 uppercase tracking-[0.2em]">No suggestions or bugs reported</p>
                                     </div>
@@ -4270,8 +4414,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             case 'reports':
                 return (
                     <div className="space-y-6 max-w-7xl">
-                        <div className="flex flex-wrap gap-2 p-2 bg-white
-                            dark:bg-[#16162A] border border-zinc-200
+                        <div className="flex flex-wrap gap-2 p-2 bg-surface
+                            dark:bg-surface border border-zinc-200
                             dark:border-white/10 rounded-2xl w-fit shadow-sm">
                             {[
                                 { id: 'all', label: 'All' },
@@ -4284,8 +4428,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     className={`px-4 py-2 rounded-xl text-sm
                                         font-bold transition-all duration-200
                                         ${reportFilter === f.id
-                                            ? 'bg-[#2E7D32] dark:bg-[#7C3AED] text-white shadow-md'
-                                            : 'text-zinc-500 hover:text-[#2E7D32] hover:bg-zinc-100 dark:hover:bg-white/10'
+                                            ? 'bg-primary dark:bg-primary text-white shadow-md'
+                                            : 'text-zinc-500 hover:text-primary hover:bg-zinc-100 dark:hover:bg-surface/10'
                                         }`}
                                 >
                                     {f.label}
@@ -4306,8 +4450,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 })
                                 .map(r => (
                                     <Card key={r.id} className="flex flex-col
-                                        bg-white dark:bg-[#16162A] border
-                                        border-zinc-200 dark:border-white/10
+                                        bg-surface dark:bg-surface border
+                                        border-outline/20
                                         shadow-sm">
                                         <div className="flex justify-between
                                             items-start mb-4">
@@ -4338,17 +4482,17 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         <div className="flex items-center gap-2
                                             mb-3">
                                             <p className="text-xs font-black
-                                                text-[#2E7D32] dark:text-[#A78BFA]
+                                                text-primary dark:text-primary
                                                 uppercase">{r.hostel}</p>
                                             <span className="text-zinc-300">/</span>
                                             <p className="text-xs font-black
-                                                text-[#2E7D32] dark:text-[#A78BFA]
+                                                text-primary dark:text-primary
                                                 uppercase">{r.messType}</p>
                                         </div>
 
                                         <div className="bg-zinc-50 dark:bg-black/20
                                             p-4 rounded-2xl border
-                                            border-zinc-100 dark:border-white/5
+                                            border-outline/10
                                             mb-4 flex-1">
                                             <p className="text-sm text-zinc-700
                                                 dark:text-zinc-300 leading-relaxed
@@ -4380,10 +4524,10 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         resolveReport(r.id)}
                                                     variant="secondary"
                                                     className="w-full py-2.5
-                                                        bg-[#2E7D32]/5
-                                                        border-[#2E7D32]/20
-                                                        hover:bg-[#2E7D32]/10
-                                                        text-[#2E7D32] shadow-none
+                                                        bg-primary/5
+                                                        border-primary/20
+                                                        hover:bg-primary/10
+                                                        text-primary shadow-none
                                                         font-bold text-xs"
                                                 >
                                                     <CheckCircle2 size={14}
@@ -4423,7 +4567,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             return true;
                         }).length === 0 && (
                             <div className="text-center py-20 border-2
-                                border-dashed border-zinc-200 dark:border-white/5
+                                border-dashed border-outline/20
                                 rounded-[40px]">
                                 <Bug size={40} className="mx-auto text-zinc-300
                                     mb-4 opacity-50" />
@@ -4499,7 +4643,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
                         {/* Filter Bar */}
                         <div className="grid grid-cols-1 sm:grid-cols-2
-                  lg:grid-cols-4 gap-4 bg-white dark:bg-[#16162A]
+                  lg:grid-cols-4 gap-4 bg-surface dark:bg-surface
                   p-5 rounded-3xl border border-zinc-200
                   dark:border-white/10 shadow-sm">
                             <div>
@@ -4518,10 +4662,10 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     }
                                     className="w-full p-3 bg-zinc-50
                               dark:bg-black/40 border
-                              border-zinc-200 dark:border-white/10
+                              border-outline/20
                               rounded-xl text-sm outline-none
                               focus:border-primary
-                              text-zinc-900 dark:text-white"
+                              text-zinc-900 text-on-surface"
                                 />
                             </div>
 
@@ -4540,10 +4684,10 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     }
                                     className="w-full p-3 bg-zinc-50
                               dark:bg-black/40 border
-                              border-zinc-200 dark:border-white/10
+                              border-outline/20
                               rounded-xl text-sm outline-none
                               focus:border-primary
-                              text-zinc-900 dark:text-white"
+                              text-zinc-900 text-on-surface"
                                 >
                                     <option value="all">
                                         All Committees
@@ -4570,8 +4714,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     variant="secondary"
                                     className="flex-1 py-3 text-xs
                               font-black uppercase tracking-widest
-                              bg-zinc-100 dark:bg-white/10
-                              text-zinc-900 dark:text-white
+                              bg-zinc-100 dark:bg-surface/10
+                              text-zinc-900 text-on-surface
                               border-zinc-200 dark:border-white/20"
                                 >
                                     <FileSpreadsheet size={14}
@@ -4582,19 +4726,19 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </div>
 
                         <div className="flex flex-wrap items-center gap-3
-                            bg-white dark:bg-[#16162A] border border-zinc-200
+                            bg-surface dark:bg-surface border border-zinc-200
                             dark:border-white/10 rounded-3xl p-4 shadow-sm">
                             <div className="flex flex-wrap items-center gap-2 text-[10px] font-black uppercase tracking-widest text-zinc-500 dark:text-zinc-400">
-                                <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-white/5">
+                                <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-surface/5">
                                     Date: {checklistDateFilter || 'All'}
                                 </span>
-                                <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-white/5">
+                                <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-surface/5">
                                     Committee: {checklistCommitteeFilter === 'all' ? 'All Committees' : (COMMITTEE_ROLES[checklistCommitteeFilter] || checklistCommitteeFilter)}
                                 </span>
-                                <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-white/5">
+                                <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-surface/5">
                                     Hostel: {checklistHostelFilter === 'ALL' ? 'All Hostels' : checklistHostelFilter}
                                 </span>
-                                <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-white/5">
+                                <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-surface/5">
                                     Matches: {filteredChecklists.length}
                                 </span>
                             </div>
@@ -4617,7 +4761,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                       lg:grid-cols-3">
                                 {[1, 2, 3].map(i => (
                                     <div key={i} className="h-48 w-full
-                              bg-zinc-100 dark:bg-white/5
+                              bg-zinc-100 dark:bg-surface/5
                               animate-pulse rounded-3xl" />
                                 ))}
                             </div>
@@ -4672,7 +4816,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     return (
                                         <Card key={checklist.id}
                                             className="flex flex-col
-                                  bg-white dark:bg-[#16162A]
+                                  bg-surface dark:bg-surface
                                   border border-zinc-200
                                   dark:border-white/10 shadow-sm">
                                             <div className="flex
@@ -4681,7 +4825,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <div>
                                                     <p className="font-black
                                               text-dark
-                                              dark:text-white
+                                              text-on-surface
                                               text-sm">
                                                         {COMMITTEE_ROLES[
                                                             checklist
@@ -4716,7 +4860,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             <Button
                                                 variant="secondary"
                                                 onClick={() => openChecklistHistory(checklist)}
-                                                className="mb-4 py-2 text-xs font-black uppercase tracking-widest bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white border-zinc-200 dark:border-white/20"
+                                                className="mb-4 py-2 text-xs font-black uppercase tracking-widest bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20"
                                             >
                                                 <Eye size={14} className="mr-2" />
                                                 View History
@@ -4741,7 +4885,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 </div>
                                                 <div className="w-full h-2
                                           bg-zinc-100
-                                          dark:bg-white/10
+                                          dark:bg-surface/10
                                           rounded-full overflow-hidden">
                                                     <div
                                                         className="h-full
@@ -4822,21 +4966,21 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         {showChecklistHistory && activeHistoryChecklist && (
                             <div className="fixed inset-0 z-[120] bg-black/50 backdrop-blur-sm overflow-y-auto">
                                 <div className="min-h-screen flex items-center justify-center p-4">
-                                    <Card className="w-full max-w-6xl bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 shadow-2xl">
+                                    <Card className="w-full max-w-6xl bg-surface dark:bg-surface border border-outline/20 shadow-2xl">
                                         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 mb-6 pb-4 border-b border-zinc-100 dark:border-white/10">
                                             <div>
-                                                <h3 className="text-xl font-black text-dark dark:text-white uppercase tracking-widest flex items-center gap-3">
+                                                <h3 className="text-xl font-black text-dark text-on-surface uppercase tracking-widest flex items-center gap-3">
                                                     <ClipboardList size={22} className="text-primary" />
                                                     Checklist History
                                                 </h3>
                                                 <div className="flex flex-wrap items-center gap-2 mt-3 text-[10px] font-black uppercase tracking-widest text-zinc-500 dark:text-zinc-400">
-                                                    <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-white/5">
+                                                    <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-surface/5">
                                                         Hostel: {activeHistoryChecklist.hostel || 'N/A'}
                                                     </span>
-                                                    <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-white/5">
+                                                    <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-surface/5">
                                                         Committee: {COMMITTEE_ROLES[activeHistoryChecklist.committeeRole] || activeHistoryChecklist.committeeRole || 'N/A'}
                                                     </span>
-                                                    <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-white/5">
+                                                    <span className="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-surface/5">
                                                         Date: {activeHistoryChecklist.date || activeHistoryChecklist.month || 'N/A'}
                                                     </span>
                                                     <span className={`px-3 py-1.5 rounded-full ${activeHistoryChecklist.submitted ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'}`}>
@@ -4856,7 +5000,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <Button
                                                     variant="secondary"
                                                     onClick={() => setShowChecklistHistory(false)}
-                                                    className="py-2 px-4 text-xs font-black uppercase tracking-widest bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white border-zinc-200 dark:border-white/20"
+                                                    className="py-2 px-4 text-xs font-black uppercase tracking-widest bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20"
                                                 >
                                                     <ArrowLeft size={14} className="mr-2" />
                                                     Close
@@ -4869,19 +5013,19 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <button
                                                     key={tab}
                                                     onClick={() => setChecklistHistoryTab(tab)}
-                                                    className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${checklistHistoryTab === tab ? 'bg-primary text-white' : 'bg-zinc-100 dark:bg-white/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-white/20'}`}
+                                                    className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${checklistHistoryTab === tab ? 'bg-primary text-white' : 'bg-zinc-100 dark:bg-surface/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-surface/20'}`}
                                                 >
                                                     {tab === 'attendance' ? 'Attendance' : tab === 'remarks' ? 'Remarks' : 'Session Remarks'}
                                                 </button>
                                             ))}
                                         </div>
 
-                                        <div className="overflow-x-auto max-h-[70vh] rounded-2xl border border-zinc-200 dark:border-white/10">
+                                        <div className="overflow-x-auto max-h-[70vh] rounded-2xl border border-outline/20">
                                             {checklistHistoryTab === 'session' ? (
                                                 <table className="w-full text-sm border-collapse">
                                                     <thead className="sticky top-0 z-20">
-                                                        <tr className="bg-zinc-50 dark:bg-white/5 border-b border-zinc-200 dark:border-white/10">
-                                                            <th className="px-5 py-4 text-left text-xs font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-200 border-r border-zinc-200 dark:border-white/10">Session</th>
+                                                        <tr className="bg-zinc-50 dark:bg-surface/5 border-b border-outline/20">
+                                                            <th className="px-5 py-4 text-left text-xs font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-200 border-r border-outline/20">Session</th>
                                                             <th className="px-5 py-4 text-left text-xs font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-200">Remarks</th>
                                                         </tr>
                                                     </thead>
@@ -4889,8 +5033,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         {activeHistoryMeals.map(meal => {
                                                             const remarks = activeHistoryChecklist?.sessionRemarks?.[meal];
                                                             return (
-                                                                <tr key={meal} className="border-b border-zinc-100 dark:border-white/5">
-                                                                    <td className="px-5 py-4 font-black uppercase text-xs tracking-widest text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-white/5 border-r border-zinc-200 dark:border-white/10">{meal}</td>
+                                                                <tr key={meal} className="border-b border-outline/10">
+                                                                    <td className="px-5 py-4 font-black uppercase text-xs tracking-widest text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-surface/5 border-r border-outline/20">{meal}</td>
                                                                     <td className="px-5 py-4 text-sm text-zinc-700 dark:text-zinc-300">{remarks || '—'}</td>
                                                                 </tr>
                                                             );
@@ -4900,10 +5044,10 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             ) : (
                                                 <table className="w-full text-sm border-collapse">
                                                     <thead className="sticky top-0 z-20">
-                                                        <tr className="bg-zinc-50 dark:bg-white/5 border-b border-zinc-200 dark:border-white/10">
-                                                            <th className="px-5 py-4 text-left text-xs font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-200 border-r border-zinc-200 dark:border-white/10 sticky left-0 bg-zinc-50 dark:bg-white/5 z-30 min-w-[120px]">Item</th>
+                                                        <tr className="bg-zinc-50 dark:bg-surface/5 border-b border-outline/20">
+                                                            <th className="px-5 py-4 text-left text-xs font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-200 border-r border-outline/20 sticky left-0 bg-zinc-50 dark:bg-surface/5 z-30 min-w-[120px]">Item</th>
                                                             {activeHistoryIsDaily ? activeHistoryMeals.map(meal => (
-                                                                <th key={meal} className="px-4 py-4 text-center text-xs font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-200 border-r border-zinc-200 dark:border-white/10">{meal}</th>
+                                                                <th key={meal} className="px-4 py-4 text-center text-xs font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-200 border-r border-outline/20">{meal}</th>
                                                             )) : (
                                                                 <th className="px-4 py-4 text-center text-xs font-black uppercase tracking-wider text-zinc-700 dark:text-zinc-200">Status</th>
                                                             )}
@@ -4917,12 +5061,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         ) : activeHistoryItems.map(([itemId, itemValue], index) => {
                                                             const itemLabel = itemValue?.text || itemId;
                                                             return (
-                                                                <tr key={itemId} className={`${index % 2 === 0 ? 'bg-white dark:bg-[#16162A]' : 'bg-zinc-50/60 dark:bg-white/[0.02]'} border-b border-zinc-100 dark:border-white/5`}>
-                                                                    <td className="px-5 py-4 font-bold text-zinc-700 dark:text-zinc-200 sticky left-0 bg-inherit border-r border-zinc-200 dark:border-white/10 min-w-[120px]">{itemLabel}</td>
+                                                                <tr key={itemId} className={`${index % 2 === 0 ? 'bg-surface dark:bg-surface' : 'bg-zinc-50/60 dark:bg-surface/[0.02]'} border-b border-outline/10`}>
+                                                                    <td className="px-5 py-4 font-bold text-zinc-700 dark:text-zinc-200 sticky left-0 bg-inherit border-r border-outline/20 min-w-[120px]">{itemLabel}</td>
                                                                     {activeHistoryIsDaily ? activeHistoryMeals.map(meal => {
                                                                         const mealData = itemValue?.[meal] || {};
                                                                         return (
-                                                                            <td key={`${itemId}-${meal}`} className={`px-4 py-4 text-center border-r border-zinc-100 dark:border-white/5 ${meal === 'Breakfast' ? 'bg-blue-50 dark:bg-blue-500/5' : meal === 'Lunch' ? 'bg-green-50 dark:bg-green-500/5' : meal === 'Snacks' ? 'bg-amber-50 dark:bg-amber-500/5' : 'bg-indigo-50 dark:bg-indigo-500/5'}`}>
+                                                                            <td key={`${itemId}-${meal}`} className={`px-4 py-4 text-center border-r border-outline/10 ${meal === 'Breakfast' ? 'bg-blue-50 dark:bg-blue-500/5' : meal === 'Lunch' ? 'bg-green-50 dark:bg-green-500/5' : meal === 'Snacks' ? 'bg-amber-50 dark:bg-amber-500/5' : 'bg-indigo-50 dark:bg-indigo-500/5'}`}>
                                                                                 {checklistHistoryTab === 'attendance' ? (
                                                                                     <span className={`text-xl font-black ${mealData.status === '✓' ? 'text-emerald-500' : mealData.status === '✗' ? 'text-red-500' : 'text-zinc-300 dark:text-zinc-600'}`}>
                                                                                         {mealData.status === '✓' ? '✓' : mealData.status === '✗' ? '✗' : '–'}
@@ -4990,8 +5134,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             case 'proofs':
                 return (
                     <div className="space-y-6 max-w-7xl">
-                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 p-5 rounded-3xl shadow-sm">
-                            <h3 className="text-xl font-heading font-bold text-[#0D0D0D] dark:text-white tracking-tight flex items-center gap-3">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-surface dark:bg-surface border border-outline/20 p-5 rounded-3xl shadow-sm">
+                            <h3 className="text-xl font-heading font-bold text-on-surface text-on-surface tracking-tight flex items-center gap-3">
                                 <ImageIcon className="text-error" size={24} /> Proofs Gallery
                                 <Badge variant="secondary" className="ml-2 bg-error/10 text-error border-error/20 font-black">{filteredProofs.length}</Badge>
                             </h3>
@@ -5000,12 +5144,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     variant="secondary"
                                     onClick={downloadAllProofs}
                                     disabled={filteredProofs.length === 0}
-                                    className="bg-[#2E7D32]/10 text-[#2E7D32] border-[#2E7D32]/20 hover:bg-[#2E7D32]/20 shadow-none font-bold"
+                                    className="bg-primary/10 text-primary border-primary/20 hover:bg-primary/20 shadow-none font-bold"
                                 >
                                     <Download size={16} className="mr-2" />
                                     Download All {filteredProofs.length > 0 && `(${filteredProofs.length})`}
                                 </Button>
-                                <Button variant="secondary" onClick={() => exportToExcel(filteredProofs, 'complaint_proofs')} disabled={filteredProofs.length === 0} className="bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-white/20 shadow-none font-bold">
+                                <Button variant="secondary" onClick={() => exportToExcel(filteredProofs, 'complaint_proofs')} disabled={filteredProofs.length === 0} className="bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20 shadow-none font-bold">
                                     <FileSpreadsheet size={16} className="mr-2" />
                                     Export Excel
                                 </Button>
@@ -5013,14 +5157,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </div>
 
                         {/* Filter Bar */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-white dark:bg-[#16162A] p-5 rounded-3xl border border-zinc-200 dark:border-white/10 shadow-sm">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-surface dark:bg-surface p-5 rounded-3xl border border-outline/20 shadow-sm">
                             <div>
                                 <label className="block text-[10px] font-black text-zinc-500 dark:text-zinc-400 uppercase tracking-widest mb-2 ml-1">Filter by Date</label>
                                 <input
                                     type="date"
                                     value={proofDateFilter}
                                     onChange={(e) => setProofDateFilter(e.target.value)}
-                                    className="w-full p-3 bg-zinc-50 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl text-sm outline-none focus:border-[#2E7D32] dark:focus:border-[#7C3AED] text-zinc-900 dark:text-white transition-all"
+                                    className="w-full p-3 bg-zinc-50 dark:bg-black/40 border border-outline/20 rounded-xl text-sm outline-none focus:border-primary dark:focus:border-primary text-zinc-900 text-on-surface transition-all"
                                 />
                             </div>
                             <Select
@@ -5039,7 +5183,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 <Button
                                     variant="secondary"
                                     onClick={() => { setProofDateFilter(''); setProofHostelFilter('ALL'); setProofMessTypeFilter('ALL'); }}
-                                    className="w-full py-3 text-xs font-black uppercase tracking-widest text-zinc-500 hover:text-error bg-zinc-50 dark:bg-black/20 border-zinc-200 dark:border-white/10"
+                                    className="w-full py-3 text-xs font-black uppercase tracking-widest text-zinc-500 hover:text-error bg-zinc-50 dark:bg-black/20 border-outline/20"
                                 >
                                     <RefreshCw size={14} className="mr-2" /> Reset Filters
                                 </Button>
@@ -5048,9 +5192,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
                         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
                             {filteredProofs.map(proof => (
-                                <Card key={proof.id} className="overflow-hidden p-0 flex flex-col bg-white dark:bg-[#16162A] transition-all border-zinc-200 dark:border-white/10 shadow-sm hover:border-[#2E7D32]/30 group/card">
+                                <Card key={proof.id} className="overflow-hidden p-0 flex flex-col bg-surface dark:bg-surface transition-all border-outline/20 shadow-sm hover:border-primary/30 group/card">
                                     {proof.images && proof.images.length > 0 ? (
-                                        <div className="relative group border-b border-zinc-200 dark:border-white/10 h-60 overflow-hidden">
+                                        <div className="relative group border-b border-outline/20 h-60 overflow-hidden">
                                             {/* Scrollable Gallery for Multiple Images */}
                                             <div className="flex overflow-x-auto snap-x snap-mandatory no-scrollbar bg-zinc-100 dark:bg-black/40 h-full">
                                                 {proof.images.map((img, idx) => (
@@ -5066,14 +5210,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                                 <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-all duration-300 flex items-center justify-center gap-2 backdrop-blur-[2px]">
                                                                     <button
                                                                         onClick={() => setSelectedImage(img)}
-                                                                        className="p-2.5 bg-white/20 hover:bg-white/40 text-white rounded-xl backdrop-blur-md transition-all hover:scale-110 pointer-events-auto"
+                                                                        className="p-2.5 bg-surface/20 hover:bg-surface/40 text-white rounded-xl backdrop-blur-md transition-all hover:scale-110 pointer-events-auto"
                                                                         title="View Full Screen"
                                                                     >
                                                                         <Eye size={18} />
                                                                     </button>
                                                                     <button
                                                                         onClick={() => downloadImage(img, `proof-${proof.studentName}-${idx}.png`)}
-                                                                        className="p-2.5 bg-white/20 hover:bg-white/40 text-white rounded-xl backdrop-blur-md transition-all hover:scale-110 pointer-events-auto"
+                                                                        className="p-2.5 bg-surface/20 hover:bg-surface/40 text-white rounded-xl backdrop-blur-md transition-all hover:scale-110 pointer-events-auto"
                                                                         title="Download Individual"
                                                                     >
                                                                         <Download size={18} />
@@ -5104,7 +5248,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             {proof.images.length > 1 && (
                                                 <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 px-2.5 py-1.5 rounded-full bg-black/40 backdrop-blur-md">
                                                     {proof.images.map((_, idx) => (
-                                                        <div key={idx} className="w-1 h-1 rounded-full bg-white/40" />
+                                                        <div key={idx} className="w-1 h-1 rounded-full bg-surface/40" />
                                                     ))}
                                                 </div>
                                             )}
@@ -5116,7 +5260,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             </div>
                                         </div>
                                     ) : (
-                                        <div className="w-full h-60 bg-zinc-100 dark:bg-black/40 flex flex-col items-center justify-center text-zinc-400 dark:text-zinc-500 border-b border-zinc-200 dark:border-white/10">
+                                        <div className="w-full h-60 bg-zinc-100 dark:bg-black/40 flex flex-col items-center justify-center text-zinc-400 dark:text-zinc-500 border-b border-outline/20">
                                             <AlertTriangle size={32} className="mb-3 opacity-20" />
                                             <span className="text-[10px] font-black uppercase tracking-widest opacity-40">No Proof Attached</span>
                                         </div>
@@ -5124,9 +5268,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     <div className="p-5 flex flex-col flex-grow">
                                         <div className="flex justify-between items-start mb-4">
                                             <div>
-                                                <p className="font-heading font-black text-[#0D0D0D] dark:text-white text-base tracking-tight">{proof.studentName}</p>
+                                                <p className="font-heading font-black text-on-surface text-on-surface text-base tracking-tight">{proof.studentName}</p>
                                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
-                                                    <span className="text-[10px] font-bold text-zinc-500 bg-zinc-100 dark:bg-white/5 px-2 py-0.5 rounded-md">{proof.session}</span>
+                                                    <span className="text-[10px] font-bold text-zinc-500 bg-zinc-100 dark:bg-surface/5 px-2 py-0.5 rounded-md">{proof.session}</span>
                                                     <span className="text-[10px] font-bold text-zinc-500">{proof.date}</span>
                                                 </div>
                                             </div>
@@ -5144,12 +5288,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <Button
                                                     onClick={() => resolveProof(proof.id)}
                                                     variant="secondary"
-                                                    className="w-full py-2.5 bg-[#2E7D32]/5 border-[#2E7D32]/20 hover:bg-[#2E7D32]/10 text-[#2E7D32] shadow-none font-bold text-xs"
+                                                    className="w-full py-2.5 bg-primary/5 border-primary/20 hover:bg-primary/10 text-primary shadow-none font-bold text-xs"
                                                 >
                                                     <CheckCircle2 size={14} className="mr-2" /> Mark as Resolved
                                                 </Button>
                                             ) : (
-                                                <div className="flex items-center justify-center gap-2 py-2 px-4 bg-zinc-50 dark:bg-white/5 rounded-xl border border-zinc-100 dark:border-white/5">
+                                                <div className="flex items-center justify-center gap-2 py-2 px-4 bg-zinc-50 dark:bg-surface/5 rounded-xl border border-outline/10">
                                                     <CheckCircle2 size={14} className="text-zinc-400" />
                                                     <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest">Case Resolved</span>
                                                 </div>
@@ -5160,7 +5304,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             ))}
                         </div>
                         {filteredProofs.length === 0 && (
-                            <div className="text-center py-20 border-2 border-dashed border-zinc-200 dark:border-white/5 rounded-[40px] bg-white/50 dark:bg-transparent backdrop-blur-sm">
+                            <div className="text-center py-20 border-2 border-dashed border-outline/20 rounded-[40px] bg-surface/50 dark:bg-transparent backdrop-blur-sm">
                                 <Search size={48} className="mx-auto text-zinc-300 mb-4" />
                                 <p className="text-sm font-black text-zinc-400 uppercase tracking-[0.2em]">No matching proofs found</p>
                                 <button
@@ -5190,9 +5334,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     </h3>
                                     <div className="space-y-3">
                                         {pendingAdminRequests.map(u => (
-                                            <div key={u.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-black/20 p-4 rounded-2xl border border-amber-100 dark:border-amber-500/20">
+                                            <div key={u.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface dark:bg-black/20 p-4 rounded-2xl border border-amber-100 dark:border-amber-500/20">
                                                 <div>
-                                                    <p className="font-heading font-bold text-zinc-900 dark:text-white">{u.name || 'N/A'}</p>
+                                                    <p className="font-heading font-bold text-zinc-900 text-on-surface">{u.name || 'N/A'}</p>
                                                     <p className="text-sm text-zinc-500 dark:text-zinc-400">{u.email}</p>
                                                     {u.hostel && <p className="text-xs text-zinc-400 mt-0.5">{u.hostel} · {u.messType}</p>}
                                                 </div>
@@ -5236,7 +5380,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 placeholder="Search by name, email, reg ID or hostel..."
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
-                                className="w-full pl-11 pr-11 py-3 bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 rounded-2xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2E7D32] dark:focus:ring-[#7C3AED] transition-all shadow-sm"
+                                className="w-full pl-11 pr-11 py-3 bg-surface dark:bg-surface border border-outline/20 rounded-2xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-primary transition-all shadow-sm"
                             />
                             {searchQuery && (
                                 <button
@@ -5249,7 +5393,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-                            <div className="flex flex-wrap gap-2 p-2 bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 rounded-2xl w-fit shadow-sm">
+                            <div className="flex flex-wrap gap-2 p-2 bg-surface dark:bg-surface border border-outline/20 rounded-2xl w-fit shadow-sm">
                                 {[
                                     { id: 'all', label: 'All Users' },
                                     { id: 'revoked', label: 'Revoked' },
@@ -5261,7 +5405,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     <button
                                         key={f.id}
                                         onClick={() => setUserFilter(f.id)}
-                                        className={`px-4 py-2 rounded-xl text-sm font-bold transition-all duration-200 outline-none ${userFilter === f.id ? 'bg-[#2E7D32] dark:bg-[#7C3AED] text-white shadow-md' : 'text-zinc-500 dark:text-zinc-400 hover:text-[#2E7D32] dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10'}`}
+                                        className={`px-4 py-2 rounded-xl text-sm font-bold transition-all duration-200 outline-none ${userFilter === f.id ? 'bg-primary dark:bg-primary text-white shadow-md' : 'text-zinc-500 dark:text-zinc-400 hover:text-primary dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-surface/10'}`}
                                     >
                                         {f.label}
                                     </button>
@@ -5270,7 +5414,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             <Button
                                 onClick={exportUsers}
                                 variant="secondary"
-                                className="bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-white/20 font-bold shadow-none text-xs"
+                                className="bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20 font-bold shadow-none text-xs"
                             >
                                 <FileSpreadsheet size={14} className="mr-2" />
                                 Export Users
@@ -5278,8 +5422,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </div>
 
                         {isSuperAdmin && (
-                            <Card className="bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 shadow-sm">
-                                <h3 className="font-heading font-bold text-[#2E7D32] dark:text-[#A78BFA] mb-4 flex items-center gap-3 tracking-tight text-lg">
+                            <Card className="bg-surface dark:bg-surface border border-outline/20 shadow-sm">
+                                <h3 className="font-heading font-bold text-primary dark:text-primary mb-4 flex items-center gap-3 tracking-tight text-lg">
                                     <Shield size={20} /> Add New Admin
                                 </h3>
                                 <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
@@ -5288,20 +5432,20 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         value={newAdminEmail}
                                         onChange={(e) => setNewAdminEmail(e.target.value)}
                                         placeholder="Enter user email..."
-                                        className="flex-1 p-3 sm:p-4 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-[#2E7D32]/30 rounded-xl outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/20 text-zinc-900 dark:text-white placeholder-zinc-500 transition-colors shadow-inner text-sm"
+                                        className="flex-1 min-w-0 p-3 sm:p-4 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-primary/30 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner text-sm"
                                     />
-                                    <Button onClick={addAdmin} disabled={!newAdminEmail.trim()} className="py-3 sm:py-4 px-4 sm:px-8 w-full sm:w-auto bg-[#2E7D32] dark:bg-[#7C3AED] text-white hover:opacity-90 shadow-md min-h-[44px] font-bold">
+                                    <Button onClick={addAdmin} disabled={!newAdminEmail.trim()} className="py-3 sm:py-4 px-4 sm:px-8 w-full sm:w-auto shrink-0 bg-primary dark:bg-primary text-white hover:opacity-90 shadow-md min-h-[44px] font-bold">
                                         Add Admin
                                     </Button>
                                 </div>
                             </Card>
                         )}
 
-                        <Card className="p-0 overflow-hidden bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 shadow-sm">
-                            <div className="overflow-x-auto scrollbar-hide">
+                        <Card className="p-0 overflow-hidden bg-surface border border-outline/30 shadow-sm">
+                            <div className="hidden md:block overflow-x-auto scrollbar-hide">
                                 <table className="w-full text-left border-collapse">
                                     <thead>
-                                        <tr className="border-b border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-black/20">
+                                        <tr className="border-b border-outline/20 bg-zinc-50 dark:bg-black/20">
                                             <th className="p-5 text-xs font-bold text-zinc-400 uppercase tracking-widest whitespace-nowrap">Name / Email</th>
                                             <th className="p-5 text-xs font-bold text-zinc-400 uppercase tracking-widest">Role</th>
                                             <th className="p-5 text-xs font-bold text-zinc-400 uppercase tracking-widest hidden md:table-cell">Assigned Hostels</th>
@@ -5313,9 +5457,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     </thead>
                                     <tbody className="divide-y divide-white/5">
                                         {paginatedUsers.map(u => (
-                                            <tr key={u.id} className="hover:bg-zinc-50 dark:hover:bg-white/5 transition-colors bg-transparent group border-b border-zinc-100 dark:border-white/5">
+                                            <tr key={u.id} className="hover:bg-zinc-50 dark:hover:bg-surface/5 transition-colors bg-transparent group border-b border-outline/10">
                                                 <td className="p-5">
-                                                    <div className="font-heading font-bold text-[#0D0D0D] dark:text-white text-base">{u.name || 'N/A'}</div>
+                                                    <div className="font-heading font-bold text-on-surface text-on-surface text-base">{u.name || 'N/A'}</div>
                                                     <div className="text-sm font-medium text-zinc-500 dark:text-zinc-400 mt-1">{u.email}</div>
                                                 </td>
                                                 <td className="p-5">
@@ -5325,7 +5469,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 </td>
                                                 <td className="p-5 hidden md:table-cell">
                                                     {u.role === 'mini_admin' && u.assignedHostels && u.assignedHostels.length > 0 ? (
-                                                        <span className="text-sm font-semibold text-[#2E7D32] dark:text-[#7C3AED] bg-[#2E7D32]/10 dark:bg-[#7C3AED]/10 px-3 py-1 rounded-lg whitespace-nowrap">
+                                                        <span className="text-sm font-semibold text-primary dark:text-primary bg-primary/10 dark:bg-primary/10 px-3 py-1 rounded-lg whitespace-nowrap">
                                                             {u.assignedHostels.join(', ')}
                                                         </span>
                                                     ) : (
@@ -5346,8 +5490,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                             }
                                                             className="text-xs font-bold p-2 rounded-xl
                                                                 bg-zinc-100 dark:bg-black/40 border
-                                                                border-zinc-200 dark:border-white/10
-                                                                text-zinc-700 dark:text-white outline-none
+                                                                border-outline/20
+                                                                text-zinc-700 text-on-surface outline-none
                                                                 cursor-pointer"
                                                         >
                                                             <option value="">None</option>
@@ -5564,10 +5708,88 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         ))}
                                     </tbody>
                                 </table>
-                                {/* Pagination */}
+                            </div>
+
+                            {/* Mobile User Cards (<768px) */}
+                            <div className="block md:hidden divide-y divide-outline/10">
+                                {paginatedUsers.map(u => (
+                                    <div key={u.id} className="p-4 space-y-3 bg-surface hover:bg-surface-container/50 transition-colors">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0 flex-1">
+                                                <h4 className="font-heading font-bold text-on-surface text-base truncate">
+                                                    {u.name || 'N/A'}
+                                                </h4>
+                                                <p className="text-xs text-on-surface-variant truncate">{u.email}</p>
+                                            </div>
+                                            <div className="flex flex-col items-end gap-1 shrink-0">
+                                                <Badge variant={u.role || 'student'}>
+                                                    {(u.role || 'Unassigned').replace('_', ' ')}
+                                                </Badge>
+                                                <Badge variant={u.approved ? 'success' : 'warning'}>
+                                                    {u.approved ? 'Active' : 'Pending'}
+                                                </Badge>
+                                            </div>
+                                        </div>
+
+                                        {/* Hostel / Mess details */}
+                                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-on-surface-variant pt-1">
+                                            {u.hostel && (
+                                                <span className="px-2 py-0.5 rounded-md bg-surface-container border border-outline/20">
+                                                    {u.hostel} ({u.messType || 'Default'})
+                                                </span>
+                                            )}
+                                            {u.role === 'mini_admin' && u.assignedHostels?.length > 0 && (
+                                                <span className="px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
+                                                    Assigned: {u.assignedHostels.join(', ')}
+                                                </span>
+                                            )}
+                                            {u.committeeRole && (
+                                                <span className="px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                                                    {COMMITTEE_ROLES[u.committeeRole] || u.committeeRole}
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        {/* Actions for Mobile */}
+                                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-outline/10">
+                                            {!isMiniAdmin && (isSuperAdmin || userData?.role === 'admin') ? (
+                                                <select
+                                                    value={u.committeeRole || ''}
+                                                    onChange={(e) => assignCommitteeRole(u.id, e.target.value)}
+                                                    className="text-xs font-semibold p-2 rounded-xl bg-surface-container border border-outline/30 text-on-surface outline-none min-h-[44px]"
+                                                >
+                                                    <option value="">Committee: None</option>
+                                                    {Object.entries(COMMITTEE_ROLES).map(([key, label]) => (
+                                                        <option key={key} value={key}>{label}</option>
+                                                    ))}
+                                                </select>
+                                            ) : (
+                                                <span className="text-xs text-on-surface-variant italic">View Only</span>
+                                            )}
+
+                                            {!isMiniAdmin && (isSuperAdmin || userData?.role === 'admin') && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        setRoleActionUser(u);
+                                                        setShowRoleActionModal(true);
+                                                    }}
+                                                    className="px-4 py-2 rounded-xl bg-primary/10 text-primary border border-primary/20 hover:bg-primary hover:text-on-primary text-xs font-bold transition-all min-h-[44px] shrink-0"
+                                                >
+                                                    Manage Roles
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+
+                            {/* Pagination */}
                                 <div className="flex items-center
                                     justify-between px-5 py-4 border-t
-                                    border-zinc-100 dark:border-white/5
+                                    border-outline/10
                                     flex-wrap gap-3">
                                     <p className="text-xs font-bold
                                         text-zinc-400">
@@ -5593,10 +5815,10 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             disabled={usersCurrentPage === 1}
                                             className="px-4 py-2 rounded-xl
                                                 text-sm font-bold bg-zinc-100
-                                                dark:bg-white/10 text-zinc-700
-                                                dark:text-white disabled:opacity-40
+                                                dark:bg-surface/10 text-zinc-700
+                                                text-on-surface disabled:opacity-40
                                                 hover:bg-zinc-200
-                                                dark:hover:bg-white/20
+                                                dark:hover:bg-surface/20
                                                 transition-all font-bold"
                                         >
                                             ← Prev
@@ -5615,10 +5837,10 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             }
                                             className="px-4 py-2 rounded-xl
                                                 text-sm font-bold bg-zinc-100
-                                                dark:bg-white/10 text-zinc-700
-                                                dark:text-white disabled:opacity-40
+                                                dark:bg-surface/10 text-zinc-700
+                                                text-on-surface disabled:opacity-40
                                                 hover:bg-zinc-200
-                                                dark:hover:bg-white/20
+                                                dark:hover:bg-surface/20
                                                 transition-all font-bold"
                                         >
                                             Next →
@@ -5643,7 +5865,6 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         <p className="text-sm font-bold text-zinc-400 uppercase tracking-widest">No users found</p>
                                     </div>
                                 )}
-                            </div>
                         </Card>
                     </div>
                 );
@@ -5652,8 +5873,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 return (
                     <div className="space-y-6 max-w-4xl pb-24">
                         {isSuperAdmin && (
-                            <Card className="bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 shadow-sm">
-                                <h3 className="font-heading font-bold text-[#2E7D32] dark:text-[#A78BFA] mb-6 flex items-center gap-3 tracking-tight text-lg">
+                            <Card className="bg-surface dark:bg-surface border border-outline/20 shadow-sm">
+                                <h3 className="font-heading font-bold text-primary dark:text-primary mb-6 flex items-center gap-3 tracking-tight text-lg">
                                     <Crown size={24} /> Super Admin Zone
                                 </h3>
                                 <div className="space-y-4">
@@ -5666,11 +5887,11 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             value={newOwnerEmail}
                                             onChange={(e) => setNewOwnerEmail(e.target.value)}
                                             placeholder="Enter new owner's email..."
-                                            className="flex-1 p-4 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-[#2E7D32]/30 rounded-xl outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/20 text-zinc-900 dark:text-white placeholder-zinc-500 transition-colors shadow-inner"
+                                            className="flex-1 min-w-0 p-4 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-primary/30 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
                                         />
                                         <Button
                                             onClick={() => transferOwnership(newOwnerEmail)}
-                                            className="py-4 px-8 font-bold bg-[#2E7D32] dark:bg-[#7C3AED] text-white hover:opacity-90 shadow-md"
+                                            className="py-4 px-6 sm:px-8 font-bold bg-primary dark:bg-primary text-white hover:opacity-90 shadow-md w-full sm:w-auto shrink-0"
                                         >
                                             Transfer Role
                                         </Button>
@@ -5684,9 +5905,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
                         <div className="grid md:grid-cols-2 gap-6">
                             {/* Hostels Management */}
-                            <Card className="flex flex-col h-[500px] bg-white dark:bg-[#16162A] border-t-4 border-t-[#2E7D32] dark:border-t-[#7C3AED] border border-[#2E7D32]/20 dark:border-[#7C3AED]/20 shadow-sm">
-                                <h3 className="font-heading font-bold text-[#0D0D0D] dark:text-white text-lg tracking-tight mb-6 flex items-center gap-2">
-                                    <span className="w-2 h-5 rounded-full bg-[#2E7D32] dark:bg-[#7C3AED] inline-block" />
+                            <Card className="flex flex-col h-[500px] bg-surface dark:bg-surface border-t-4 border-t-primary dark:border-t-primary border border-primary/20 dark:border-primary/20 shadow-sm">
+                                <h3 className="font-heading font-bold text-on-surface text-on-surface text-lg tracking-tight mb-6 flex items-center gap-2">
+                                    <span className="w-2 h-5 rounded-full bg-primary dark:bg-primary inline-block" />
                                     Manage Hostels
                                 </h3>
                                 <div className="flex gap-2 mb-4">
@@ -5695,15 +5916,15 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         value={newHostel}
                                         onChange={(e) => setNewHostel(e.target.value)}
                                         placeholder="Add hostel..."
-                                        className="flex-1 p-3 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/20 text-zinc-900 dark:text-white placeholder-zinc-500 transition-colors shadow-inner"
+                                        className="flex-1 min-w-0 p-3 bg-zinc-100 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
                                     />
-                                    <Button onClick={() => addConfigItem('hostel')} disabled={!newHostel.trim()} variant="secondary" className="bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-white/20">
+                                    <Button onClick={() => addConfigItem('hostel')} disabled={!newHostel.trim()} variant="secondary" className="shrink-0 bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20">
                                         Add
                                     </Button>
                                 </div>
                                 <div className="flex-1 overflow-y-auto space-y-2 pr-2 scrollbar-hide">
                                     {(config?.hostels || DEFAULT_HOSTELS).map(h => (
-                                        <div key={h} className="flex justify-between items-center bg-zinc-50 dark:bg-black/20 border-l-4 border-l-[#2E7D32] dark:border-l-[#7C3AED] border border-zinc-100 dark:border-white/5 p-3 rounded-xl hover:bg-[#2E7D32]/5 dark:hover:bg-[#7C3AED]/10 transition-colors">
+                                        <div key={h} className="flex justify-between items-center bg-zinc-50 dark:bg-black/20 border-l-4 border-l-primary dark:border-l-primary border border-outline/10 p-3 rounded-xl hover:bg-primary/5 dark:hover:bg-primary-hover/10 transition-colors">
                                             <span className="font-semibold text-zinc-700 dark:text-zinc-200 text-sm">{h}</span>
                                             <button onClick={() => deleteConfigItem('hostel', h)} className="text-error hover:bg-error/20 p-2 rounded-lg transition-colors">
                                                 <X size={16} />
@@ -5714,8 +5935,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </Card>
 
                             {/* Mess Types Management */}
-                            <Card className="flex flex-col h-[500px] bg-white dark:bg-[#16162A] border-t-4 border-t-orange-500 dark:border-t-pink-500 border border-orange-500/20 dark:border-pink-500/20 shadow-sm">
-                                <h3 className="font-heading font-bold text-[#0D0D0D] dark:text-white text-lg tracking-tight mb-6 flex items-center gap-2">
+                            <Card className="flex flex-col h-[500px] bg-surface dark:bg-surface border-t-4 border-t-orange-500 dark:border-t-pink-500 border border-orange-500/20 dark:border-pink-500/20 shadow-sm">
+                                <h3 className="font-heading font-bold text-on-surface text-on-surface text-lg tracking-tight mb-6 flex items-center gap-2">
                                     <span className="w-2 h-5 rounded-full bg-orange-500 dark:bg-pink-500 inline-block" />
                                     Manage Mess Types
                                 </h3>
@@ -5725,15 +5946,15 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         value={newMessType}
                                         onChange={(e) => setNewMessType(e.target.value)}
                                         placeholder="Add mess type..."
-                                        className="flex-1 p-3 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/20 text-zinc-900 dark:text-white placeholder-zinc-500 transition-colors shadow-inner"
+                                        className="flex-1 min-w-0 p-3 bg-zinc-100 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
                                     />
-                                    <Button onClick={() => addConfigItem('messType')} disabled={!newMessType.trim()} variant="secondary" className="bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-white/20">
+                                    <Button onClick={() => addConfigItem('messType')} disabled={!newMessType.trim()} variant="secondary" className="shrink-0 bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20">
                                         Add
                                     </Button>
                                 </div>
                                 <div className="flex-1 overflow-y-auto space-y-2 pr-2 scrollbar-hide">
                                     {(config?.messTypes || DEFAULT_MESS_TYPES).map(t => (
-                                        <div key={t} className="flex justify-between items-center bg-zinc-50 dark:bg-black/20 border-l-4 border-l-orange-500 dark:border-l-pink-500 border border-zinc-100 dark:border-white/5 p-3 rounded-xl hover:bg-orange-500/5 dark:hover:bg-pink-500/10 transition-colors">
+                                        <div key={t} className="flex justify-between items-center bg-zinc-50 dark:bg-black/20 border-l-4 border-l-orange-500 dark:border-l-pink-500 border border-outline/10 p-3 rounded-xl hover:bg-orange-500/5 dark:hover:bg-pink-500/10 transition-colors">
                                             <span className="font-semibold text-zinc-700 dark:text-zinc-200 text-sm">{t}</span>
                                             <button onClick={() => deleteConfigItem('messType', t)} className="text-error hover:bg-error/20 p-2 rounded-lg transition-colors">
                                                 <X size={16} />
@@ -5744,8 +5965,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </Card>
 
                             {/* Hostel Groups Management */}
-                            <Card className="flex flex-col md:col-span-2 bg-white dark:bg-[#16162A] border-t-4 border-t-blue-500 dark:border-t-cyan-400 border border-blue-500/20 dark:border-cyan-400/20 shadow-sm">
-                                <h3 className="font-heading font-bold text-[#0D0D0D] dark:text-white text-lg tracking-tight mb-6 flex items-center gap-2">
+                            <Card className="flex flex-col md:col-span-2 bg-surface dark:bg-surface border-t-4 border-t-blue-500 dark:border-t-cyan-400 border border-blue-500/20 dark:border-cyan-400/20 shadow-sm">
+                                <h3 className="font-heading font-bold text-on-surface text-on-surface text-lg tracking-tight mb-6 flex items-center gap-2">
                                     <span className="w-2 h-5 rounded-full bg-blue-500 dark:bg-cyan-400 inline-block" />
                                     Manage Hostel Groups
                                 </h3>
@@ -5756,9 +5977,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             value={newGroupName}
                                             onChange={(e) => setNewGroupName(e.target.value)}
                                             placeholder="Group Name (e.g. ALL MH)"
-                                            className="flex-1 p-3 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/20 text-zinc-900 dark:text-white placeholder-zinc-500 transition-colors shadow-inner"
+                                            className="flex-1 min-w-0 p-3 bg-zinc-100 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
                                         />
-                                        <Button onClick={addHostelGroup} disabled={!newGroupName.trim() || newGroupHostels.length === 0} variant="secondary" className="bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-white/20">
+                                        <Button onClick={addHostelGroup} disabled={!newGroupName.trim() || newGroupHostels.length === 0} variant="secondary" className="shrink-0 bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20">
                                             Create Group
                                         </Button>
                                     </div>
@@ -5769,7 +5990,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <button
                                                     key={h}
                                                     onClick={() => handleToggleGroupHostel(h)}
-                                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${newGroupHostels.includes(h) ? 'bg-[#2E7D32] dark:bg-[#7C3AED] text-white border-[#2E7D32] dark:border-[#7C3AED] shadow-sm' : 'bg-zinc-100 dark:bg-black/40 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-white/10 hover:border-[#2E7D32]/50 dark:hover:border-[#7C3AED]/50 hover:text-[#2E7D32] dark:hover:text-white'}`}
+                                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${newGroupHostels.includes(h) ? 'bg-primary dark:bg-primary text-white border-primary dark:border-primary shadow-sm' : 'bg-zinc-100 dark:bg-black/40 text-zinc-600 dark:text-zinc-300 border-outline/20 hover:border-primary/50 dark:hover:border-primary/50 hover:text-primary dark:hover:text-white'}`}
                                                 >
                                                     {newGroupHostels.includes(h) && <Check size={12} className="inline mr-1" strokeWidth={3} />} {h}
                                                 </button>
@@ -5779,9 +6000,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                     {config?.hostelGroups?.map(group => (
-                                        <div key={group.name} className="flex justify-between items-center bg-zinc-50 dark:bg-white/5 border-l-4 border-l-blue-500 dark:border-l-cyan-400 border border-zinc-100 dark:border-white/5 p-4 rounded-2xl hover:bg-blue-500/5 dark:hover:bg-cyan-400/10 transition-all">
+                                        <div key={group.name} className="flex justify-between items-center bg-zinc-50 dark:bg-surface/5 border-l-4 border-l-blue-500 dark:border-l-cyan-400 border border-outline/10 p-4 rounded-2xl hover:bg-blue-500/5 dark:hover:bg-cyan-400/10 transition-all">
                                             <div>
-                                                <p className="font-heading font-bold text-[#0D0D0D] dark:text-white text-base">{group.name}</p>
+                                                <p className="font-heading font-bold text-on-surface text-on-surface text-base">{group.name}</p>
                                                 <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mt-1">{group.hostels.join(', ')}</p>
                                             </div>
                                             <button onClick={() => deleteHostelGroup(group.name)} className="text-error hover:bg-error/10 p-2 rounded-lg mt-2 sm:mt-0 transition-colors self-end sm:self-auto">
@@ -5798,8 +6019,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </Card>
 
                             {/* Mess Type Groups Management */}
-                            <Card className="flex flex-col md:col-span-2 bg-white dark:bg-[#16162A] border-t-4 border-t-emerald-500 dark:border-t-teal-400 border border-emerald-500/20 dark:border-teal-400/20 shadow-sm">
-                                <h3 className="font-heading font-bold text-[#0D0D0D] dark:text-white text-lg tracking-tight mb-6 flex items-center gap-2">
+                            <Card className="flex flex-col md:col-span-2 bg-surface dark:bg-surface border-t-4 border-t-emerald-500 dark:border-t-teal-400 border border-emerald-500/20 dark:border-teal-400/20 shadow-sm">
+                                <h3 className="font-heading font-bold text-on-surface text-on-surface text-lg tracking-tight mb-6 flex items-center gap-2">
                                     <span className="w-2 h-5 rounded-full bg-emerald-500 dark:bg-teal-400 inline-block" />
                                     Manage Mess Type Groups
                                 </h3>
@@ -5810,9 +6031,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             value={newMessGroupName}
                                             onChange={(e) => setNewMessGroupName(e.target.value)}
                                             placeholder="Group Name (e.g. ALL MH VEG)"
-                                            className="flex-1 p-3 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/20 text-zinc-900 dark:text-white placeholder-zinc-500 transition-colors shadow-inner"
+                                            className="flex-1 min-w-0 p-3 bg-zinc-100 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
                                         />
-                                        <Button onClick={addMessTypeGroup} disabled={!newMessGroupName.trim() || newMessGroupTypes.length === 0} variant="secondary" className="bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-white border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-white/20">
+                                        <Button onClick={addMessTypeGroup} disabled={!newMessGroupName.trim() || newMessGroupTypes.length === 0} variant="secondary" className="shrink-0 bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20">
                                             Create Group
                                         </Button>
                                     </div>
@@ -5823,7 +6044,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <button
                                                     key={t}
                                                     onClick={() => handleToggleGroupMessType(t)}
-                                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${newMessGroupTypes.includes(t) ? 'bg-[#2E7D32] dark:bg-[#7C3AED] text-white border-[#2E7D32] dark:border-[#7C3AED] shadow-sm' : 'bg-zinc-100 dark:bg-black/40 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-white/10 hover:border-[#2E7D32]/50 dark:hover:border-[#7C3AED]/50 hover:text-[#2E7D32] dark:hover:text-white'}`}
+                                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${newMessGroupTypes.includes(t) ? 'bg-primary dark:bg-primary text-white border-primary dark:border-primary shadow-sm' : 'bg-zinc-100 dark:bg-black/40 text-zinc-600 dark:text-zinc-300 border-outline/20 hover:border-primary/50 dark:hover:border-primary/50 hover:text-primary dark:hover:text-white'}`}
                                                 >
                                                     {newMessGroupTypes.includes(t) && <Check size={12} className="inline mr-1" strokeWidth={3} />} {t}
                                                 </button>
@@ -5833,9 +6054,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                     {config?.messTypeGroups?.map(group => (
-                                        <div key={group.name} className="flex justify-between items-center bg-zinc-50 dark:bg-white/5 border-l-4 border-l-emerald-500 dark:border-l-teal-400 border border-zinc-100 dark:border-white/5 p-4 rounded-2xl hover:bg-emerald-500/5 dark:hover:bg-teal-400/10 transition-all">
+                                        <div key={group.name} className="flex justify-between items-center bg-zinc-50 dark:bg-surface/5 border-l-4 border-l-emerald-500 dark:border-l-teal-400 border border-outline/10 p-4 rounded-2xl hover:bg-emerald-500/5 dark:hover:bg-teal-400/10 transition-all">
                                             <div>
-                                                <p className="font-heading font-bold text-[#0D0D0D] dark:text-white text-base">{group.name}</p>
+                                                <p className="font-heading font-bold text-on-surface text-on-surface text-base">{group.name}</p>
                                                 <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mt-1">{group.types.join(', ')}</p>
                                             </div>
                                             <button onClick={() => deleteMessTypeGroup(group.name)} className="text-error hover:bg-error/10 p-2 rounded-lg mt-2 sm:mt-0 transition-colors self-end sm:self-auto">
@@ -5866,9 +6087,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             value={newTagline}
                                             onChange={(e) => setNewTagline(e.target.value)}
                                             placeholder="Enter witty tagline..."
-                                            className="flex-1 p-3 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-[#2E7D32] focus:ring-2 focus:ring-[#2E7D32]/20 text-zinc-900 dark:text-white placeholder-zinc-500 transition-colors shadow-inner"
+                                            className="flex-1 min-w-0 p-3 bg-zinc-100 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
                                         />
-                                        <Button onClick={updateTagline} disabled={!newTagline.trim()} className="bg-[#2E7D32] dark:bg-[#7C3AED] text-white hover:opacity-90 shadow-md">
+                                        <Button onClick={updateTagline} disabled={!newTagline.trim()} className="w-full sm:w-auto shrink-0 bg-primary dark:bg-primary text-white hover:opacity-90 shadow-md">
                                             Update Tagline
                                         </Button>
                                     </div>
@@ -5878,17 +6099,17 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 </div>
 
                                 {/* Gemini Config */}
-                                <div className="space-y-4 pt-6 border-t border-zinc-200 dark:border-white/10">
-                                    <label className="text-xs font-bold text-[#6B6B6B] dark:text-[#8B8BAD] uppercase tracking-widest block">Gemini AI API Key(s)</label>
+                                <div className="space-y-4 pt-6 border-t border-outline/20">
+                                    <label className="text-xs font-bold text-on-surface-variant dark:text-on-surface-variant uppercase tracking-widest block">Gemini AI API Key(s)</label>
                                     <div className="flex flex-col sm:flex-row gap-3">
                                         <input
                                             type="password"
                                             value={newApiKey}
                                             onChange={(e) => setNewApiKey(e.target.value)}
                                             placeholder="AIzaSy... or key1, key2, key3 for multiple keys"
-                                            className="flex-1 p-3 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-white/10 rounded-xl outline-none focus:border-[#2E7D32] dark:focus:border-[#7C3AED] focus:ring-2 focus:ring-[#2E7D32]/20 text-zinc-900 dark:text-white placeholder-zinc-500 transition-colors shadow-inner"
+                                            className="flex-1 min-w-0 p-3 bg-zinc-100 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary dark:focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
                                         />
-                                        <Button onClick={() => updateApiKey()} className="bg-[#2E7D32] dark:bg-[#7C3AED] text-white hover:opacity-90 shadow-md">
+                                        <Button onClick={() => updateApiKey()} className="w-full sm:w-auto shrink-0 bg-primary dark:bg-primary text-white hover:opacity-90 shadow-md">
                                             Save Gemini Key
                                         </Button>
                                     </div>
@@ -5899,11 +6120,11 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 </div>
 
                                 {/* QR Code for Feedback */}
-                                <Card className="bg-white dark:bg-[#16162A]
+                                <Card className="bg-surface dark:bg-surface
                                     border border-zinc-200
                                     dark:border-white/10 shadow-sm">
                                     <h3 className="font-heading font-bold
-                                        text-dark dark:text-white mb-2
+                                        text-dark text-on-surface mb-2
                                         flex items-center gap-2 text-base
                                         tracking-tight">
                                         <QrCode size={20}
@@ -5927,13 +6148,28 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 </Card>
 
                                 {/* Mess Timings Config */}
-                                <div className="space-y-6 pt-10 border-t border-zinc-200 dark:border-white/10 mt-10">
-                                    <h4 className="font-heading font-bold text-[#0D0D0D] dark:text-white text-lg flex items-center gap-2">
-                                        <Clock4 size={20} className="text-[#2E7D32] dark:text-[#A78BFA]" /> Permanent Mess Timings
-                                    </h4>
+                                <div className="space-y-6 pt-10 border-t border-outline/20 mt-10">
+                                    <div className="flex flex-col sm:flex-row gap-4 sm:items-center justify-between">
+                                        <div>
+                                            <h4 className="font-heading font-bold text-on-surface text-on-surface text-lg flex items-center gap-2">
+                                                <Clock4 size={20} className="text-primary dark:text-primary" /> Permanent Mess Timings
+                                            </h4>
+                                            <p className="text-xs text-on-surface-variant font-medium mt-1">
+                                                Setting timings for: <strong className="text-primary font-bold">{timingHostel === 'ALL' ? 'All Hostels' : timingHostel.startsWith('GROUP:') ? `Hostel Group: ${timingHostel.replace('GROUP:', '')}` : `Hostel: ${timingHostel}`}</strong>
+                                            </p>
+                                        </div>
+                                        <div className="w-full sm:w-72">
+                                            <Select
+                                                label="Target Hostel / Group"
+                                                value={timingHostel}
+                                                onChange={handleTimingHostelChange}
+                                                options={getHostelOptions(true)}
+                                            />
+                                        </div>
+                                    </div>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                                         {MEAL_ORDER.map(meal => (
-                                            <div key={meal} className="bg-zinc-50 dark:bg-black/20 p-4 rounded-2xl border border-zinc-100 dark:border-white/5">
+                                            <div key={meal} className="bg-zinc-50 dark:bg-black/20 p-4 rounded-2xl border border-outline/10">
                                                 <label className="text-[10px] font-black text-zinc-400 uppercase tracking-widest block mb-3">{meal}</label>
                                                 <div className="space-y-3">
                                                     <div>
@@ -5942,7 +6178,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                             type="time"
                                                             value={editTimings[meal]?.start || ''}
                                                             onChange={(e) => setEditTimings(prev => ({ ...prev, [meal]: { ...prev[meal], start: e.target.value } }))}
-                                                            className="w-full p-2 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-white/10 rounded-lg text-sm text-zinc-900 dark:text-white outline-none focus:border-[#2E7D32]"
+                                                            className="w-full p-2 bg-surface dark:bg-zinc-800 border border-outline/20 rounded-lg text-sm text-zinc-900 text-on-surface outline-none focus:border-primary"
                                                         />
                                                     </div>
                                                     <div>
@@ -5951,25 +6187,31 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                             type="time"
                                                             value={editTimings[meal]?.end || ''}
                                                             onChange={(e) => setEditTimings(prev => ({ ...prev, [meal]: { ...prev[meal], end: e.target.value } }))}
-                                                            className="w-full p-2 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-white/10 rounded-lg text-sm text-zinc-900 dark:text-white outline-none focus:border-[#2E7D32]"
+                                                            className="w-full p-2 bg-surface dark:bg-zinc-800 border border-outline/20 rounded-lg text-sm text-zinc-900 text-on-surface outline-none focus:border-primary"
                                                         />
                                                     </div>
                                                 </div>
                                             </div>
                                         ))}
                                     </div>
-                                    <Button onClick={updateTimings} className="bg-[#2E7D32] dark:bg-[#7C3AED] text-white w-full sm:w-auto px-10">
+                                    <Button onClick={updateTimings} className="bg-primary dark:bg-primary text-white w-full sm:w-auto px-6 sm:px-8 max-w-full font-bold">
                                         Save Permanent Timings
                                     </Button>
 
 
                                     {/* Temporary Overrides */}
-                                    <div className="pt-10 border-t border-zinc-200 dark:border-white/10">
-                                        <h4 className="font-heading font-bold text-[#0D0D0D] dark:text-white text-lg flex items-center gap-2 mb-6">
+                                    <div className="pt-10 border-t border-outline/20">
+                                        <h4 className="font-heading font-bold text-on-surface text-on-surface text-lg flex items-center gap-2 mb-6">
                                             <AlertTriangle size={20} className="text-warning" /> Temporary Timing Overrides
                                         </h4>
-                                        <div className="bg-zinc-50 dark:bg-black/20 p-6 rounded-3xl border border-zinc-100 dark:border-white/5 space-y-6">
-                                            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+                                        <div className="bg-zinc-50 dark:bg-black/20 p-6 rounded-3xl border border-outline/10 space-y-6">
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
+                                                <Select
+                                                    label="Target Hostel / Group"
+                                                    value={newOverride.targetHostel || 'ALL'}
+                                                    onChange={(val) => setNewOverride(prev => ({ ...prev, targetHostel: val }))}
+                                                    options={getHostelOptions(true)}
+                                                />
                                                 <Select
                                                     label="Meal"
                                                     value={newOverride.mealType}
@@ -5982,7 +6224,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         type="date"
                                                         value={newOverride.startDate}
                                                         onChange={(e) => setNewOverride(prev => ({ ...prev, startDate: e.target.value }))}
-                                                        className="w-full p-3 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-white/10 rounded-xl text-sm outline-none focus:border-[#2E7D32]"
+                                                        className="w-full p-3 bg-surface dark:bg-zinc-800 border border-outline/20 rounded-xl text-sm outline-none focus:border-primary"
                                                     />
                                                 </div>
                                                 <div className="space-y-1">
@@ -5991,7 +6233,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         type="date"
                                                         value={newOverride.endDate}
                                                         onChange={(e) => setNewOverride(prev => ({ ...prev, endDate: e.target.value }))}
-                                                        className="w-full p-3 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-white/10 rounded-xl text-sm outline-none focus:border-[#2E7D32]"
+                                                        className="w-full p-3 bg-surface dark:bg-zinc-800 border border-outline/20 rounded-xl text-sm outline-none focus:border-primary"
                                                     />
                                                 </div>
                                                 <div className="space-y-1">
@@ -6000,7 +6242,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         type="time"
                                                         value={newOverride.start}
                                                         onChange={(e) => setNewOverride(prev => ({ ...prev, start: e.target.value }))}
-                                                        className="w-full p-3 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-white/10 rounded-xl text-sm outline-none focus:border-[#2E7D32]"
+                                                        className="w-full p-3 bg-surface dark:bg-zinc-800 border border-outline/20 rounded-xl text-sm outline-none focus:border-primary"
                                                     />
                                                 </div>
                                                 <div className="space-y-1">
@@ -6009,31 +6251,38 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         type="time"
                                                         value={newOverride.end}
                                                         onChange={(e) => setNewOverride(prev => ({ ...prev, end: e.target.value }))}
-                                                        className="w-full p-3 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-white/10 rounded-xl text-sm outline-none focus:border-[#2E7D32]"
+                                                        className="w-full p-3 bg-surface dark:bg-zinc-800 border border-outline/20 rounded-xl text-sm outline-none focus:border-primary"
                                                     />
                                                 </div>
                                                 <div className="flex items-end">
-                                                    <Button onClick={addTimingOverride} className="w-full bg-[#2E7D32] dark:bg-[#7C3AED] text-white py-3">Add</Button>
+                                                    <Button onClick={addTimingOverride} className="w-full bg-primary dark:bg-primary text-white py-3">Add</Button>
                                                 </div>
                                             </div>
 
                                             {/* Existing Overrides List */}
                                             <div className="space-y-2 mt-6">
                                                 {config?.timingOverrides?.map(o => (
-                                                    <div key={o.id} className="flex justify-between items-center bg-white dark:bg-white/5 p-4 rounded-2xl border border-zinc-200 dark:border-white/10">
+                                                    <div key={o.id} className="flex justify-between items-center bg-surface dark:bg-surface/5 p-4 rounded-2xl border border-outline/20">
                                                         <div>
-                                                            <span className="text-xs font-black text-[#2E7D32] dark:text-[#A78BFA] uppercase tracking-widest">{o.mealType}</span>
-                                                            <p className="text-sm font-bold text-zinc-900 dark:text-white mt-1">
+                                                            <div className="flex items-center gap-2 flex-wrap">
+                                                                <span className="text-xs font-black text-primary dark:text-primary uppercase tracking-widest">{o.mealType}</span>
+                                                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                                                                    {o.targetHostel && o.targetHostel !== 'ALL'
+                                                                        ? (o.targetHostel.startsWith('GROUP:') ? o.targetHostel.replace('GROUP:', 'Group: ') : `Hostel: ${o.targetHostel}`)
+                                                                        : 'All Hostels'}
+                                                                </span>
+                                                            </div>
+                                                            <p className="text-sm font-bold text-zinc-900 text-on-surface mt-1">
                                                                 {o.start} - {o.end}
-                                                            </p>
-                                                            <p className="text-[10px] text-zinc-500 font-medium">
-                                                                {o.startDate} to {o.endDate}
-                                                            </p>
-                                                        </div>
-                                                        <button onClick={() => deleteTimingOverride(o.id)} className="text-error hover:bg-error/10 p-2 rounded-xl transition-colors">
-                                                            <Trash2 size={18} />
-                                                        </button>
-                                                    </div>
+                                                             </p>
+                                                             <p className="text-[10px] text-zinc-500 font-medium">
+                                                                 {o.startDate} to {o.endDate}
+                                                             </p>
+                                                         </div>
+                                                         <button onClick={() => deleteTimingOverride(o.id)} className="text-error hover:bg-error/10 p-2 rounded-xl transition-colors">
+                                                             <Trash2 size={18} />
+                                                         </button>
+                                                     </div>
                                                 ))}
                                                 {(!config?.timingOverrides || config.timingOverrides.length === 0) && (
                                                     <p className="text-center text-xs text-zinc-400 font-medium py-4 italic">No active overrides</p>
@@ -6045,8 +6294,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </Card>
 
                             {/* System Maintenance */}
-                            <Card className="flex flex-col md:col-span-2 mt-6 bg-white dark:bg-[#16162A] border border-amber-500/20 dark:border-amber-300/20">
-                                <h3 className="font-heading font-bold text-[#0D0D0D] dark:text-white text-lg tracking-tight mb-4 flex items-center gap-2">
+                            <Card className="flex flex-col md:col-span-2 mt-6 bg-surface dark:bg-surface border border-amber-500/20 dark:border-amber-300/20">
+                                <h3 className="font-heading font-bold text-on-surface text-on-surface text-lg tracking-tight mb-4 flex items-center gap-2">
                                     <ShieldAlert className="text-amber-500" size={20} />
                                     System Maintenance
                                 </h3>
@@ -6080,7 +6329,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         </Button>
                                     </div>
 
-                                    <div className="bg-zinc-50 dark:bg-black/20 border border-zinc-200 dark:border-white/10 rounded-2xl p-4 flex flex-col gap-2">
+                                    <div className="bg-zinc-50 dark:bg-black/20 border border-outline/20 rounded-2xl p-4 flex flex-col gap-2">
                                         <h4 className="text-xs font-black uppercase tracking-widest text-zinc-700 dark:text-zinc-300">Ratings Only</h4>
                                         <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
                                             Downloads all ratings as ZIP backup then permanently deletes them.
@@ -6104,7 +6353,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         </Button>
                                     </div>
 
-                                    <div className="bg-zinc-50 dark:bg-black/20 border border-zinc-200 dark:border-white/10 rounded-2xl p-4 flex flex-col gap-2">
+                                    <div className="bg-zinc-50 dark:bg-black/20 border border-outline/20 rounded-2xl p-4 flex flex-col gap-2">
                                         <h4 className="text-xs font-black uppercase tracking-widest text-zinc-700 dark:text-zinc-300">Proofs Only</h4>
                                         <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
                                             Downloads all proofs as ZIP backup then permanently deletes them.
@@ -6128,7 +6377,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         </Button>
                                     </div>
 
-                                    <div className="bg-zinc-50 dark:bg-black/20 border border-zinc-200 dark:border-white/10 rounded-2xl p-4 flex flex-col gap-2">
+                                    <div className="bg-zinc-50 dark:bg-black/20 border border-outline/20 rounded-2xl p-4 flex flex-col gap-2">
                                         <h4 className="text-xs font-black uppercase tracking-widest text-zinc-700 dark:text-zinc-300">User Backfill</h4>
                                         <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
                                             Scans and fixes missing email/role fields for all registered users.
@@ -6149,80 +6398,70 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             case 'profile':
                 return (
                     <div className="w-full max-w-4xl mx-auto space-y-6 animate-fade-in mt-4 pb-24">
-                        <Card className="bg-white dark:bg-[#16162A] border border-zinc-200 dark:border-white/10 shadow-sm p-8">
+                        <Card className="bg-surface dark:bg-surface border border-outline/20 shadow-sm p-8">
                             <div className="flex items-center justify-center flex-col text-center mb-8">
-                                <div className="w-24 h-24 rounded-full p-1 border-2 border-[#2E7D32] dark:border-[#7C3AED] relative mb-4 shadow-sm">
-                                    <div className="absolute inset-0 border-2 border-[#2E7D32] dark:border-[#7C3AED] rounded-full animate-[spin_4s_linear_infinite] border-t-transparent border-l-transparent"></div>
+                                <div className="w-24 h-24 rounded-full p-1 border-2 border-primary dark:border-primary relative mb-4 shadow-sm">
+                                    <div className="absolute inset-0 border-2 border-primary dark:border-primary rounded-full animate-[spin_4s_linear_infinite] border-t-transparent border-l-transparent"></div>
                                     <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=${settings?.avatar || userData?.avatar || 'boy'}`} alt="Avatar" className="w-full h-full object-cover rounded-full bg-zinc-100 dark:bg-black/40" />
                                 </div>
                                 <div>
-                                    <h3 className="text-3xl font-heading font-bold text-[#0D0D0D] dark:text-[#F0F0FF] tracking-tight">{userData?.name}</h3>
-                                    <p className="text-[#6B6B6B] dark:text-[#8B8BAD] font-medium my-1">{user?.email}</p>
+                                    <h3 className="text-3xl font-heading font-bold text-on-surface dark:text-on-surface tracking-tight">{userData?.name}</h3>
+                                    <p className="text-on-surface-variant dark:text-on-surface-variant font-medium my-1">{user?.email}</p>
                                     <Badge variant={userData?.role} className="mt-2">{userData?.role?.toUpperCase()}</Badge>
                                 </div>
                             </div>
 
                             <div className="space-y-3">
-                                <div className="flex justify-between p-4 bg-[#F7F7F7] dark:bg-black/20 border border-zinc-200 dark:border-white/5 rounded-2xl">
-                                    <span className="text-sm font-bold text-[#6B6B6B] dark:text-[#8B8BAD] uppercase tracking-widest">Hostel</span>
-                                    <span className="text-sm font-semibold text-[#0D0D0D] dark:text-[#F0F0FF]">{userData?.hostel || 'N/A'}</span>
+                                <div className="flex justify-between p-4 bg-surface-container dark:bg-black/20 border border-outline/20 rounded-2xl">
+                                    <span className="text-sm font-bold text-on-surface-variant dark:text-on-surface-variant uppercase tracking-widest">Hostel</span>
+                                    <span className="text-sm font-semibold text-on-surface dark:text-on-surface">{userData?.hostel || 'N/A'}</span>
                                 </div>
-                                <div className="flex justify-between p-4 bg-[#F7F7F7] dark:bg-black/20 border border-zinc-200 dark:border-white/5 rounded-2xl">
-                                    <span className="text-sm font-bold text-[#6B6B6B] dark:text-[#8B8BAD] uppercase tracking-widest">Mess Type</span>
-                                    <span className="text-sm font-semibold text-[#0D0D0D] dark:text-[#F0F0FF]">{userData?.messType || 'N/A'}</span>
+                                <div className="flex justify-between p-4 bg-surface-container dark:bg-black/20 border border-outline/20 rounded-2xl">
+                                    <span className="text-sm font-bold text-on-surface-variant dark:text-on-surface-variant uppercase tracking-widest">Mess Type</span>
+                                    <span className="text-sm font-semibold text-on-surface dark:text-on-surface">{userData?.messType || 'N/A'}</span>
                                 </div>
                             </div>
 
-                            <div className="space-y-4 mt-8 pt-6 border-t border-zinc-200 dark:border-white/10">
-                                <h4 className="font-heading font-semibold text-[#0D0D0D] dark:text-[#F0F0FF] mb-2 text-lg tracking-tight text-left">App Settings</h4>
+                            <div className="space-y-4 mt-8 pt-6 border-t border-outline/20">
+                                <h4 className="font-heading font-semibold text-on-surface dark:text-on-surface mb-2 text-lg tracking-tight text-left">App Settings</h4>
 
                                 <button
                                     onClick={() => setIsFeedbackOpen(true)}
-                                    className="w-full flex items-center justify-between p-4 bg-[#F7F7F7] dark:bg-black/20 border border-zinc-200 dark:border-white/5 rounded-2xl hover:border-[#2E7D32] dark:hover:border-[#7C3AED] transition-colors shadow-sm"
+                                    className="w-full flex items-center justify-between p-4 bg-surface-container dark:bg-black/20 border border-outline/20 rounded-2xl hover:border-primary dark:hover:border-primary transition-colors shadow-sm"
                                 >
-                                    <span className="text-sm font-bold text-[#0D0D0D] dark:text-white flex items-center gap-2"><MessageSquare size={18} className="text-[#2E7D32] dark:text-[#7C3AED]" /> Report Bug / Feedback</span>
+                                    <span className="text-sm font-bold text-on-surface text-on-surface flex items-center gap-2"><MessageSquare size={18} className="text-primary dark:text-primary" /> Report Bug / Feedback</span>
                                 </button>
 
                                 {/* Profile Tagline */}
                                 <div className="text-center py-2 opacity-100">
-                                    <p className="text-[10px] font-bold text-[#0D0D0D] dark:text-white tracking-widest uppercase">
+                                    <p className="text-[10px] font-bold text-on-surface text-on-surface tracking-widest uppercase">
                                         {config?.tagline || DEFAULT_TAGLINE}
                                     </p>
                                 </div>
 
-                                <div className="flex items-center justify-between p-4 bg-[#F7F7F7] dark:bg-black/20 border border-zinc-200 dark:border-white/5 rounded-2xl">
-                                    <span className="text-sm font-bold text-[#6B6B6B] dark:text-[#8B8BAD] uppercase tracking-widest flex items-center gap-2">
-                                        Appearance
-                                    </span>
-                                    <div className="flex items-center gap-2 bg-zinc-200 dark:bg-black/40 p-1 rounded-full">
-                                        <button
-                                            onClick={() => updateSettings?.({ darkMode: false })}
-                                            className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest transition-all ${!settings?.darkMode ? 'bg-white text-[#0D0D0D] shadow-sm' : 'text-zinc-500'}`}
-                                        >
-                                            Light
-                                        </button>
-                                        <button
-                                            onClick={() => updateSettings?.({ darkMode: true })}
-                                            className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest transition-all ${settings?.darkMode ? 'bg-[#D4F000] text-[#0D0D0D] shadow-sm' : 'text-zinc-500'}`}
-                                        >
-                                            Dark
-                                        </button>
-                                    </div>
+                                <div className="p-5 bg-surface border border-outline/20 rounded-2xl shadow-card">
+                                    <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest block mb-3">
+                                        Appearance &amp; Theme
+                                    </label>
+                                    <ThemeSelector
+                                        currentTheme={settings?.theme || (settings?.darkMode ? 'dark' : 'light')}
+                                        onSelectTheme={(themeId) => updateSettings?.({ theme: themeId, darkMode: themeId === 'dark' || themeId === 'apex' })}
+                                    />
                                 </div>
 
                                 {/* Avatar Selection */}
-                                <div className="space-y-2 p-4 bg-[#F7F7F7] dark:bg-black/20 border border-zinc-200 dark:border-white/5 rounded-2xl flex flex-col items-center">
-                                    <label className="text-xs font-bold text-[#6B6B6B] dark:text-[#8B8BAD] uppercase tracking-widest block mb-1">Avatar Selection</label>
+                                <div className="space-y-2 p-4 bg-surface-container dark:bg-black/20 border border-outline/20 rounded-2xl flex flex-col items-center">
+                                    <label className="text-xs font-bold text-on-surface-variant dark:text-on-surface-variant uppercase tracking-widest block mb-1">Avatar Selection</label>
                                     <div className="flex gap-6 mt-2">
                                         <button
                                             onClick={() => updateSettings?.({ avatar: 'boy' })}
-                                            className={`w-16 h-16 rounded-full transition-all duration-300 ${settings?.avatar === 'boy' ? 'ring-4 ring-[#2E7D32] dark:ring-[#7C3AED] ring-offset-2 dark:ring-offset-black scale-110 shadow-lg' : 'opacity-50 hover:opacity-100 grayscale hover:grayscale-0'}`}
+                                            className={`w-16 h-16 rounded-full transition-all duration-300 ${settings?.avatar === 'boy' ? 'ring-4 ring-primary dark:ring-primary ring-offset-2 dark:ring-offset-black scale-110 shadow-lg' : 'opacity-50 hover:opacity-100 grayscale hover:grayscale-0'}`}
                                         >
                                             <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=boy`} alt="Boy Avatar" className="w-full h-full object-cover rounded-full bg-zinc-200 dark:bg-zinc-800" />
                                         </button>
                                         <button
                                             onClick={() => updateSettings?.({ avatar: 'girl' })}
-                                            className={`w-16 h-16 rounded-full transition-all duration-300 ${settings?.avatar === 'girl' ? 'ring-4 ring-[#2E7D32] dark:ring-[#7C3AED] ring-offset-2 dark:ring-offset-black scale-110 shadow-lg' : 'opacity-50 hover:opacity-100 grayscale hover:grayscale-0'}`}
+                                            className={`w-16 h-16 rounded-full transition-all duration-300 ${settings?.avatar === 'girl' ? 'ring-4 ring-primary dark:ring-primary ring-offset-2 dark:ring-offset-black scale-110 shadow-lg' : 'opacity-50 hover:opacity-100 grayscale hover:grayscale-0'}`}
                                         >
                                             <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=girl`} alt="Girl Avatar" className="w-full h-full object-cover rounded-full bg-zinc-200 dark:bg-zinc-800" />
                                         </button>
@@ -6230,15 +6469,15 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 </div>
 
                                 {/* Font Scale Slider Redesign */}
-                                <div className="space-y-4 p-5 bg-[#F7F7F7] dark:bg-black/20 border border-zinc-200 dark:border-white/5 rounded-2xl">
+                                <div className="space-y-4 p-5 bg-surface-container dark:bg-black/20 border border-outline/20 rounded-2xl">
                                     <div className="flex justify-between items-center mb-1">
                                         <div className="flex items-center gap-2">
-                                            <div className="p-1.5 bg-zinc-100 dark:bg-white/5 rounded-lg">
+                                            <div className="p-1.5 bg-zinc-100 dark:bg-surface/5 rounded-lg">
                                                 <FileText size={14} className="text-zinc-500" />
                                             </div>
-                                            <span className="text-sm font-bold text-[#6B6B6B] dark:text-[#8B8BAD] uppercase tracking-widest">Adjust Text Size</span>
+                                            <span className="text-sm font-bold text-on-surface-variant dark:text-on-surface-variant uppercase tracking-widest">Adjust Text Size</span>
                                         </div>
-                                        <span className="text-sm font-black text-[#2E7D32] dark:text-[#7C3AED] bg-white dark:bg-white/5 px-2 py-0.5 rounded-lg border border-black/5 dark:border-white/10">{Math.round(settings?.fontScale * 100)}%</span>
+                                        <span className="text-sm font-black text-primary dark:text-primary bg-surface dark:bg-surface/5 px-2 py-0.5 rounded-lg border border-black/5 dark:border-white/10">{Math.round(settings?.fontScale * 100)}%</span>
                                     </div>
                                     <div className="relative pt-2 group">
                                         <div className="absolute top-1/2 -translate-y-1/2 w-full h-1.5 bg-zinc-200 dark:bg-black/40 rounded-full overflow-hidden">
@@ -6292,7 +6531,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
                             <Button
                                 onClick={() => setShowProfileEdit(true)}
-                                className="w-full mt-6 py-4 text-base font-bold bg-[#0D0D0D] dark:bg-white text-white dark:text-[#0D0D0D] border border-[#0D0D0D] dark:border-white hover:bg-zinc-800 dark:hover:bg-zinc-100 transition-all shadow-md active:scale-[0.98]"
+                                className="w-full mt-6 py-4 text-base font-bold bg-surface dark:bg-surface text-white dark:text-on-surface border border-outline/30 dark:border-white hover:bg-zinc-800 dark:hover:bg-zinc-100 transition-all shadow-md active:scale-[0.98]"
                             >
                                 Edit Profile details
                             </Button>
@@ -6314,8 +6553,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
     return (
         <div className="min-h-screen w-full flex overflow-hidden
-                        bg-[#F7F7F7] dark:bg-[#0D0D14]
-                        text-[#0D0D0D] dark:text-[#F0F0FF] selection:bg-[#2E7D32]/20 dark:selection:bg-[#7C3AED]/20">
+                        bg-page text-on-surface selection:bg-primary/20">
 
             <OfflineIndicator />
 
@@ -6324,14 +6562,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 <div className="fixed bottom-5 right-5 z-[90] w-full max-w-sm space-y-3">
 
                     {maintenanceStatus.ratingsNeeded && (
-                        <div className="bg-white dark:bg-zinc-900 border border-amber-500/30 rounded-2xl shadow-2xl p-5">
+                        <div className="bg-surface dark:bg-zinc-900 border border-amber-500/30 rounded-2xl shadow-2xl p-5">
                             <div className="flex items-start justify-between gap-3 mb-3">
                                 <div className="flex items-center gap-2">
                                     <div className="p-2 rounded-xl bg-amber-500/10">
                                         <Star size={16} className="text-amber-500" />
                                     </div>
                                     <div>
-                                        <h3 className="text-sm font-black text-dark dark:text-white">
+                                        <h3 className="text-sm font-black text-dark text-on-surface">
                                             Monthly Ratings Cleanup
                                         </h3>
                                         <p className="text-[11px] text-zinc-500">
@@ -6368,14 +6606,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                     )}
 
                     {maintenanceStatus.checklistsNeeded && (
-                        <div className="bg-white dark:bg-zinc-900 border border-amber-500/30 rounded-2xl shadow-2xl p-5">
+                        <div className="bg-surface dark:bg-zinc-900 border border-amber-500/30 rounded-2xl shadow-2xl p-5">
                             <div className="flex items-start justify-between gap-3 mb-3">
                                 <div className="flex items-center gap-2">
                                     <div className="p-2 rounded-xl bg-amber-500/10">
                                         <ClipboardList size={16} className="text-amber-500" />
                                     </div>
                                     <div>
-                                        <h3 className="text-sm font-black text-dark dark:text-white">
+                                        <h3 className="text-sm font-black text-dark text-on-surface">
                                             Monthly Checklist Cleanup
                                         </h3>
                                         <p className="text-[11px] text-zinc-500">
@@ -6403,14 +6641,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                     )}
 
                     {maintenanceStatus.proofsNeeded && (
-                        <div className="bg-white dark:bg-zinc-900 border border-blue-500/30 rounded-2xl shadow-2xl p-5">
+                        <div className="bg-surface dark:bg-zinc-900 border border-blue-500/30 rounded-2xl shadow-2xl p-5">
                             <div className="flex items-start justify-between gap-3 mb-3">
                                 <div className="flex items-center gap-2">
                                     <div className="p-2 rounded-xl bg-blue-500/10">
                                         <ImageIcon size={16} className="text-blue-500" />
                                     </div>
                                     <div>
-                                        <h3 className="text-sm font-black text-dark dark:text-white">
+                                        <h3 className="text-sm font-black text-dark text-on-surface">
                                             Weekly Proofs Cleanup
                                         </h3>
                                         <p className="text-[11px] text-zinc-500">
@@ -6452,13 +6690,13 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             {/* ── MAINTENANCE PROGRESS OVERLAY ──────────────────────── */}
             {maintenanceProgress !== null && (
                 <div className="fixed inset-0 z-[200] bg-black/70 backdrop-blur-sm flex items-center justify-center p-6">
-                    <div className="bg-white dark:bg-[#1A1A2E] rounded-3xl shadow-2xl p-8 w-full max-w-md border border-white/10">
+                    <div className="bg-surface-container rounded-3xl shadow-2xl p-8 w-full max-w-md border border-white/10">
                         <div className="flex items-center gap-3 mb-6">
                             <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center">
                                 <ShieldAlert size={24} className="text-primary" />
                             </div>
                             <div>
-                                <h3 className="font-heading font-black text-lg text-dark dark:text-white tracking-tight">
+                                <h3 className="font-heading font-black text-lg text-dark text-on-surface tracking-tight">
                                     System Maintenance
                                 </h3>
                                 <p className="text-xs text-zinc-500 font-medium capitalize">
@@ -6479,7 +6717,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     {maintenanceProgress.percent}%
                                 </span>
                             </div>
-                            <div className="w-full h-3 bg-zinc-100 dark:bg-white/10 rounded-full overflow-hidden">
+                            <div className="w-full h-3 bg-zinc-100 dark:bg-surface/10 rounded-full overflow-hidden">
                                 <div
                                     className="h-full rounded-full transition-all duration-300 ease-out"
                                     style={{
@@ -6507,7 +6745,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             {/* Mobile Sidebar Toggle */}
             <button
                 onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-                className="lg:hidden fixed top-4 left-4 z-50 bg-white dark:bg-[#1E1E35] text-[#0D0D0D] dark:text-white p-2 rounded-xl border border-[#EEEEEE] dark:border-[#1E1E2E] shadow-sm"
+                className="lg:hidden fixed top-4 left-4 z-50 bg-surface dark:bg-surface text-on-surface text-on-surface p-2 rounded-xl border border-outline/20 dark:border-outline/20 shadow-sm"
             >
                 <MenuIcon size={22} />
             </button>
@@ -6522,77 +6760,70 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
             {/* ── SIDEBAR ───────────────────────────────────────── */}
             <aside className={`
-                fixed lg:relative inset-y-0 left-0 z-40 w-72
-                bg-white dark:bg-[#0D0D0D]
-                border-r border-[#E4E4E4] dark:border-[#2A2A2A]
-                text-[#0D0D0D] dark:text-white
-                flex flex-col shadow-card-md dark:shadow-card-dark
+                fixed lg:relative inset-y-0 left-0 z-40 w-64
+                bg-surface text-on-surface
+                border-r border-outline/30
+                flex flex-col shadow-card
                 transform transition-transform duration-300 ease-in-out
                 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
             `}>
-                <div className="flex items-center gap-3 px-5 py-4 border-b border-[#EEEEEE] dark:border-[#1E1E2E]">
-                    <motion.img
-                        layoutId="logo"
-                        src="/pwa.png" alt="MessMeal Logo"
-                        className="w-8 h-8 object-contain flex-shrink-0"
-                        onError={(e) => { e.target.src = '/pwa-512x512.png'; }}
-                    />
-                    <div>
-                        <h1 className="text-xl tracking-tight text-[#0D0D0D] dark:text-[#F0F0FF] leading-none">
-                            <span className="font-brand-mess font-bold text-[#0057FF] dark:text-white">Mess</span>
-                            <span className="font-brand-meal text-[#2E7D32] dark:text-[#7C3AED]">Meal</span>
+                <div className="flex items-center gap-3 px-5 py-4 border-b border-outline/20">
+                    <div className="min-w-0">
+                        <h1 className="text-xl tracking-tight text-on-surface leading-none">
+                            <span className="font-brand-mess font-bold text-primary">Mess</span>
+                            <span className="font-brand-meal text-on-surface">Meal</span>
                         </h1>
-                        <p className="inline-block text-[7px] font-black uppercase tracking-[0.15em] text-[#0057FF] bg-[#0057FF]/10 px-1.5 py-0.4 rounded -mt-0.5 opacity-100 leading-none">eat on time be on time</p>
-                        <p className="text-[10px] text-[#6B6B6B] dark:text-[#8B8BAD] truncate max-w-[140px]">{user?.email}</p>
+                        <p className="inline-block text-[7px] font-black uppercase tracking-[0.15em] text-primary bg-primary/10 px-1.5 py-0.4 rounded -mt-0.5 opacity-100 leading-none">eat on time be on time</p>
+                        <p className="text-[10px] text-on-surface-variant truncate max-w-[140px]">{user?.email}</p>
                     </div>
                 </div>
 
-                <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto scrollbar-hide mt-2">
-                    <p className="text-[9px] font-black uppercase tracking-widest text-[#A0A0A0] dark:text-[#8B8BAD] px-4 pt-2 pb-1">MENU</p>
+                <nav className="flex-1 p-3 space-y-1 overflow-y-auto scrollbar-hide mt-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant px-3 pt-2 pb-1">MENU</p>
                     {navItems.slice(0, 5).map(item => (
                         <button
                             key={item.id}
                             onClick={() => { setActiveTab(item.id); setIsSidebarOpen(window.innerWidth >= 1024); }}
-                            className={`w-full flex items-center gap-3 py-2.5 rounded-lg transition-all duration-150 outline-none text-sm font-semibold relative ${activeTab === item.id
-                                ? 'px-[14px] bg-[#E8F5E9] text-[#1B5E20] dark:bg-[#1E1E35] dark:text-[#F0F0FF] border-l-4 border-[#2E7D32] dark:border-[#7C3AED]'
-                                : 'px-[18px] text-[#6B6B6B] dark:text-[#8B8BAD] hover:bg-[#F7F7F7] dark:hover:bg-[#1E1E2E] hover:text-[#0D0D0D] dark:hover:text-[#F0F0FF]'
+                            className={`w-full flex items-center gap-3 py-2.5 px-3 rounded-xl transition-all duration-150 outline-none text-sm font-semibold relative min-h-[44px] ${activeTab === item.id
+                                ? 'bg-primary/10 text-primary font-bold border-l-4 border-primary'
+                                : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
                                 }`}>
-                            <item.icon size={15} />
+                            <item.icon size={16} />
                             <span>{item.label}</span>
                             {item.id === 'proofs' && stats.pendingProofs > 0 && (
-                                <span className="ml-auto bg-error text-white text-[10px] px-1.5 py-0.5 rounded-full font-black">{stats.pendingProofs}</span>
+                                <span className="ml-auto bg-error text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold">{stats.pendingProofs}</span>
                             )}
                             {item.id === 'feedback' && stats.pendingReports > 0 && (
-                                <span className="ml-auto bg-amber-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-black">{stats.pendingReports}</span>
+                                <span className="ml-auto bg-amber-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold">{stats.pendingReports}</span>
                             )}
                             {item.id === 'users' && stats.pendingUsers > 0 && (
-                                <span className="ml-auto bg-amber-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-black">{stats.pendingUsers}</span>
+                                <span className="ml-auto bg-amber-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold">{stats.pendingUsers}</span>
                             )}
                         </button>
                     ))}
-                    <p className="text-[9px] font-black uppercase tracking-widest text-[#A0A0A0] dark:text-[#8B8BAD] px-4 pt-4 pb-1">GENERAL</p>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant px-3 pt-3 pb-1">GENERAL</p>
                     {navItems.slice(5).map(item => (
                         <button
                             key={item.id}
                             onClick={() => { setActiveTab(item.id); setIsSidebarOpen(window.innerWidth >= 1024); }}
-                            className={`w-full flex items-center gap-3 py-2.5 rounded-lg transition-all duration-150 outline-none text-sm font-semibold relative ${activeTab === item.id
-                                ? 'px-[14px] bg-[#E8F5E9] text-[#1B5E20] dark:bg-[#1E1E35] dark:text-[#F0F0FF] border-l-4 border-[#2E7D32] dark:border-[#7C3AED]'
-                                : 'px-[18px] text-[#6B6B6B] dark:text-[#8B8BAD] hover:bg-[#F7F7F7] dark:hover:bg-[#1E1E2E] hover:text-[#0D0D0D] dark:hover:text-[#F0F0FF]'
+                            className={`w-full flex items-center gap-3 py-2.5 px-3 rounded-xl transition-all duration-150 outline-none text-sm font-semibold relative min-h-[44px] ${activeTab === item.id
+                                ? 'bg-primary/10 text-primary font-bold border-l-4 border-primary'
+                                : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
                                 }`}>
-                            <item.icon size={15} />
+                            <item.icon size={16} />
                             <span>{item.label}</span>
                         </button>
                     ))}
                 </nav>
 
-                <div className="p-3 border-t border-[#EEEEEE] dark:border-[#1E1E2E] space-y-0.5">
+                <div className="p-3 border-t border-outline/20 space-y-1">
                     <button onClick={onSwitchToUser}
-                        className="w-full flex items-center gap-2.5 px-[18px] py-2.5 rounded-lg text-[#6B6B6B] dark:text-[#8B8BAD] hover:bg-[#F7F7F7] dark:hover:bg-[#1E1E2E] hover:text-[#2E7D32] dark:hover:text-[#7C3AED] transition-colors font-semibold text-sm">
-                        <LayoutDashboard size={15} /> <span>User View</span>
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-primary transition-colors font-semibold text-sm min-h-[44px]">
+                        <LayoutDashboard size={16} /> <span>User View</span>
                     </button>
                     <button onClick={onLogout}
-                        className="w-full flex items-center gap-2.5 px-[18px] py-2.5 rounded-lg text-error hover:bg-error/10 transition-colors font-semibold text-sm">
-                        <LogOut size={15} /> <span>Logout</span>
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-error hover:bg-error/10 transition-colors font-semibold text-sm min-h-[44px]">
+                        <LogOut size={16} /> <span>Logout</span>
                     </button>
                 </div>
             </aside>
@@ -6600,44 +6831,44 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             {/* Overlay for mobile — duplicate removed, handled above */}
 
             {/* Main Content */}
-            <main className="flex-1 flex flex-col h-screen overflow-hidden z-10 relative bg-[#F7F7F7] dark:bg-[#0D0D14]">
+            <main className="flex-1 flex flex-col h-screen overflow-hidden z-10 relative bg-page">
                 {/* Top header */}
-                <header className="h-14 shrink-0 relative z-30
-                                   bg-white dark:bg-[#11111C]
-                                   border-b border-[#EEEEEE] dark:border-[#1E1E2E]
-                                   flex items-center px-4 lg:px-8 justify-between shadow-sm">
-                    <div className="flex-1 lg:hidden" />
-                    <h2 className="flex items-center gap-2 text-sm font-black text-[#0D0D0D] dark:text-[#F0F0FF] tracking-tight">
-                        <div className="p-1.5 rounded-lg bg-[#E8F5E9] dark:bg-[#1E1E35]">
-                            {(() => {
-                                const ai = navItems.find(t => t.id === activeTab);
-                                return ai?.icon ? <ai.icon size={16} className="text-[#2E7D32] dark:text-[#7C3AED]" /> : null;
-                            })()}
-                        </div>
-                        <span className="hidden sm:inline">{navItems.find(t => t.id === activeTab)?.label}</span>
-                    </h2>
-                    <div className="flex-1 flex justify-center items-center">
-                        <div className="bg-zinc-100 dark:bg-[#1E1E35] px-4 py-1.5 rounded-full border border-zinc-200 dark:border-[#1E1E2E] flex items-center gap-3">
-                            <Clock4 size={14} className="text-[#2E7D32] dark:text-[#7C3AED]" />
-                            <span className="text-xs font-black text-[#0D0D0D] dark:text-[#F0F0FF] tracking-widest tabular-nums uppercase">
+                <header className="h-16 shrink-0 relative z-30 bg-surface border-b border-outline/30 flex items-center px-3 sm:px-4 lg:px-8 justify-between shadow-sm max-w-full overflow-hidden box-border">
+                    <div className="flex items-center gap-2 pl-12 lg:pl-0 min-w-0">
+                        <h2 className="flex items-center gap-2 text-sm font-bold text-on-surface tracking-tight min-w-0">
+                            <div className="p-1.5 rounded-lg bg-primary/10 text-primary shrink-0">
+                                {(() => {
+                                    const ai = navItems.find(t => t.id === activeTab);
+                                    return ai?.icon ? <ai.icon size={16} /> : null;
+                                })()}
+                            </div>
+                            <span className="truncate">{navItems.find(t => t.id === activeTab)?.label}</span>
+                        </h2>
+                    </div>
+                    <div className="hidden md:flex flex-1 justify-center items-center px-2">
+                        <div className="bg-surface-container px-4 py-1.5 rounded-full border border-outline/30 flex items-center gap-3 shrink-0">
+                            <Clock4 size={14} className="text-primary shrink-0" />
+                            <span className="text-xs font-bold text-on-surface tracking-wider tabular-nums uppercase truncate">
                                 {currentTime.toLocaleDateString('en-CA')} • {currentTime.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}
                             </span>
                         </div>
                     </div>
-                    <div className="flex-1 flex justify-end items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                         <button onClick={() => window.location.reload()}
-                            className="p-2 bg-[#F7F7F7] dark:bg-[#1E1E35] border border-[#EEEEEE] dark:border-[#1E1E2E] rounded-lg text-[#6B6B6B] dark:text-[#8B8BAD] hover:text-[#2E7D32] dark:hover:text-[#7C3AED] transition-colors">
+                            className="p-2 sm:p-2.5 bg-surface-container border border-outline/30 rounded-xl text-on-surface-variant hover:text-primary transition-colors min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center shrink-0"
+                            title="Refresh"
+                        >
                             <RefreshCw size={15} />
                         </button>
                         <Badge variant={isSuperAdmin ? 'super_admin' : isMiniAdmin ? 'warning' : 'admin'}>
                             {isSuperAdmin ? (
                                 <>
-                                    <Crown size={11} className="mr-1 inline" />
+                                    <Crown size={12} className="mr-1 inline" />
                                     SUPER ADMIN
                                 </>
                             ) : isMiniAdmin ? (
                                 <>
-                                    <Shield size={11} className="mr-1 inline" />
+                                    <Shield size={12} className="mr-1 inline" />
                                     MINI ADMIN
                                     {assignedHostels.length > 0 && (
                                         <span className="ml-1 opacity-70 text-[9px]">
@@ -6652,9 +6883,15 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                     </div>
                 </header>
 
-                <div className="flex-1 overflow-y-auto p-4 lg:p-8 animate-fade-in pb-32 pt-14">
+                <div className="flex-1 overflow-y-auto p-4 lg:p-8 animate-fade-in pb-32 pt-6">
                     <div className="max-w-7xl mx-auto">
                         {renderContent()}
+                        {/* Copyright Footer */}
+                        <footer className="py-6 mt-12 border-t border-outline/10 text-center">
+                            <p className="text-xs text-on-surface-variant font-medium">
+                                © {new Date().getFullYear()} MessMeal. All rights reserved
+                            </p>
+                        </footer>
                     </div>
                 </div>
             </main>
@@ -6677,14 +6914,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 e.stopPropagation();
                                 downloadImage(selectedImage, 'complaint-image.png');
                             }}
-                            className="bg-white/20 hover:bg-white/30 text-white p-3 rounded-lg flex items-center gap-2 font-medium"
+                            className="bg-surface/20 hover:bg-surface/30 text-white p-3 rounded-lg flex items-center gap-2 font-medium"
                             title="Download"
                         >
                             <Download size={20} /> <span className="hidden sm:inline">Download</span>
                         </button>
                         <button
                             onClick={() => setSelectedImage(null)}
-                            className="bg-white/20 hover:bg-white/30 text-white p-3 rounded-lg"
+                            className="bg-surface/20 hover:bg-surface/30 text-white p-3 rounded-lg"
                         >
                             <X size={20} />
                         </button>
@@ -6710,9 +6947,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
             {showMiniAdminModal && (
                 <div className="fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6">
-                    <div className="bg-white dark:bg-[#1A1A2E] rounded-2xl sm:rounded-3xl shadow-2xl p-4 sm:p-6 w-full max-w-sm border border-white/10 max-h-[90vh] overflow-y-auto">
+                    <div className="bg-surface-container rounded-2xl sm:rounded-3xl shadow-2xl p-4 sm:p-6 w-full max-w-sm border border-white/10 max-h-[90vh] overflow-y-auto">
 
-                        <h3 className="font-heading font-black text-base sm:text-lg text-dark dark:text-white tracking-tight mb-1">
+                        <h3 className="font-heading font-black text-base sm:text-lg text-dark text-on-surface tracking-tight mb-1">
                             Assign Mini Admin
                         </h3>
                         <p className="text-xs text-zinc-400
@@ -6755,7 +6992,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         ${miniAdminHostels
                                             .includes(h)
                                             ? 'bg-purple-500 text-white border-purple-500'
-                                            : 'bg-zinc-50 dark:bg-black/20 text-zinc-700 dark:text-white border-zinc-200 dark:border-white/10 hover:border-purple-500'
+                                            : 'bg-zinc-50 dark:bg-black/20 text-zinc-700 text-on-surface border-outline/20 hover:border-purple-500'
                                         }`}
                                 >
                                     {h}
@@ -6807,9 +7044,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
             {showCommitteeModal && committeeModalUser && (
                 <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-6">
-                    <div className="bg-white dark:bg-[#1A1A2E] rounded-t-3xl sm:rounded-3xl shadow-2xl p-4 sm:p-6 w-full sm:max-w-sm border border-white/10 max-h-[92vh] sm:max-h-[90vh] overflow-y-auto pointer-events-auto">
+                    <div className="bg-surface-container rounded-t-3xl sm:rounded-3xl shadow-2xl p-4 sm:p-6 w-full sm:max-w-sm border border-white/10 max-h-[92vh] sm:max-h-[90vh] overflow-y-auto pointer-events-auto">
 
-                        <h3 className="font-heading font-black text-base sm:text-lg text-dark dark:text-white tracking-tight mb-2">
+                        <h3 className="font-heading font-black text-base sm:text-lg text-dark text-on-surface tracking-tight mb-2">
                             Assign Committee Role & Hostel
                         </h3>
                         <p className="text-xs text-zinc-400
@@ -6832,7 +7069,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     border-2 transition-all min-h-[44px] flex items-center justify-center cursor-pointer
                                     ${!committeeModalRole
                                         ? 'bg-indigo-500 text-white border-indigo-500'
-                                        : 'bg-zinc-50 dark:bg-black/20 text-zinc-700 dark:text-white border-zinc-200 dark:border-white/10 hover:border-indigo-500'
+                                        : 'bg-zinc-50 dark:bg-black/20 text-zinc-700 text-on-surface border-outline/20 hover:border-indigo-500'
                                     }`}
                             >
                                 None
@@ -6851,7 +7088,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             border-2 transition-all min-h-[44px] flex items-center justify-center cursor-pointer
                                             ${committeeModalRole === key
                                                 ? 'bg-indigo-500 text-white border-indigo-500'
-                                                : 'bg-zinc-50 dark:bg-black/20 text-zinc-700 dark:text-white border-zinc-200 dark:border-white/10 hover:border-indigo-500'
+                                                : 'bg-zinc-50 dark:bg-black/20 text-zinc-700 text-on-surface border-outline/20 hover:border-indigo-500'
                                             }`}
                                     >
                                         {label}
@@ -6877,7 +7114,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             className={`p-2 rounded-lg text-xs font-bold border-2 transition-all min-h-[44px] flex items-center justify-center
                                                 ${committeeModalHostel === h
                                                     ? 'bg-primary text-white border-primary'
-                                                    : 'bg-zinc-50 dark:bg-black/20 text-zinc-700 dark:text-white border-zinc-200 dark:border-white/10 hover:border-primary'
+                                                    : 'bg-zinc-50 dark:bg-black/20 text-zinc-700 text-on-surface border-outline/20 hover:border-primary'
                                                 }`}
                                         >
                                             {h}
@@ -6887,7 +7124,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </div>
                         )}
 
-                        <div className="flex flex-col sm:flex-row gap-3 mt-6 sticky bottom-0 bg-white dark:bg-[#1A1A2E] pt-4 pb-4 sm:pb-0">
+                        <div className="flex flex-col sm:flex-row gap-3 mt-6 sticky bottom-0 bg-surface-container pt-4 pb-4 sm:pb-0">
                             <Button
                                 type="button"
                                 onClick={() => {
@@ -6931,8 +7168,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
             {showRoleActionModal && roleActionUser && (
                 <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-6">
-                    <div className="bg-white dark:bg-[#1A1A2E] rounded-t-3xl sm:rounded-3xl shadow-2xl p-4 sm:p-6 w-full sm:max-w-sm border border-white/10 max-h-[90vh] overflow-y-auto pointer-events-auto">
-                        <h3 className="font-heading font-black text-base sm:text-lg text-dark dark:text-white tracking-tight mb-2">
+                    <div className="bg-surface-container rounded-t-3xl sm:rounded-3xl shadow-2xl p-4 sm:p-6 w-full sm:max-w-sm border border-white/10 max-h-[90vh] overflow-y-auto pointer-events-auto">
+                        <h3 className="font-heading font-black text-base sm:text-lg text-dark text-on-surface tracking-tight mb-2">
                             Manage Roles
                         </h3>
                         <p className="text-xs text-zinc-400 font-medium mb-6">
@@ -6991,7 +7228,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             setShowRoleActionModal(false);
                                             revokeUser(targetUser.id, targetUser.role);
                                         }}
-                                        className="w-full py-3 min-h-[44px] bg-red-500 hover:bg-red-600 text-white"
+                                        className="w-full py-3 min-h-[44px] bg-red-500 hover:brightness-90 text-white"
                                     >
                                         Revoke All
                                     </Button>
@@ -7032,7 +7269,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             setShowRoleActionModal(false);
                                             revokeUser(targetUser.id, targetUser.role);
                                         }}
-                                        className="w-full py-3 min-h-[44px] bg-red-500 hover:bg-red-600 text-white"
+                                        className="w-full py-3 min-h-[44px] bg-red-500 hover:brightness-90 text-white"
                                     >
                                         Revoke
                                     </Button>
@@ -7073,7 +7310,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             setShowRoleActionModal(false);
                                             revokeUser(targetUser.id, targetUser.role);
                                         }}
-                                        className="w-full py-3 min-h-[44px] bg-red-500 hover:bg-red-600 text-white"
+                                        className="w-full py-3 min-h-[44px] bg-red-500 hover:brightness-90 text-white"
                                     >
                                         Revoke
                                     </Button>
@@ -7088,7 +7325,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         setShowRoleActionModal(false);
                                         revokeUser(targetUser.id, targetUser.role);
                                     }}
-                                    className="w-full py-3 min-h-[44px] bg-red-500 hover:bg-red-600 text-white"
+                                    className="w-full py-3 min-h-[44px] bg-red-500 hover:brightness-90 text-white"
                                 >
                                     Revoke
                                 </Button>
@@ -7142,14 +7379,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 <div className="fixed inset-0 z-[200]
                     bg-black/70 backdrop-blur-sm flex
                     items-center justify-center p-4 sm:p-6">
-                    <div className="bg-white
-                        dark:bg-[#1A1A2E] rounded-2xl sm:rounded-3xl
+                    <div className="bg-surface
+                         rounded-2xl sm:rounded-3xl
                         shadow-2xl p-4 sm:p-8 w-full max-w-sm
                         border border-white/10 text-center max-h-[90vh] overflow-y-auto">
 
                         <h3 className="font-heading
                             font-black text-base sm:text-xl text-dark
-                            dark:text-white tracking-tight
+                            text-on-surface tracking-tight
                             mb-2">
                             MessMeal QR Code
                         </h3>
@@ -7159,7 +7396,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             the app directly
                         </p>
 
-                        <div className="bg-white p-3 sm:p-4
+                        <div className="bg-surface p-3 sm:p-4
                             rounded-2xl inline-block
                             shadow-inner mb-4 sm:mb-6">
                             <img
@@ -7202,12 +7439,6 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 </div>
             )}
 
-            {/* Copyright Footer */}
-            <div className="fixed bottom-4 left-0 right-0 flex justify-center pointer-events-none">
-                <p className="text-xs text-center text-zinc-600 dark:text-zinc-400">
-                    © {new Date().getFullYear()} MessMeal. All rights reserved
-                </p>
-            </div>
         </div>
     );
 };

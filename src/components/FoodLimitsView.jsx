@@ -8,9 +8,9 @@ export const FoodLimitsView = ({ foodLimits, theme = 'orange' }) => {
         const displayContent = hasLimitsObj ? "Traditional per-meal limits are no longer supported. Please update to Unified Service Instructions." : "No service instructions have been published yet.";
 
         return (
-            <div className="flex flex-col items-center justify-center p-14 bg-white dark:bg-[#1A1A1A] rounded-2xl border-2 border-dashed border-[#CCCCCC] dark:border-[#444444] shadow-md">
-                <Info className="text-[#6B6B6B] mb-4" size={40} />
-                <p className="text-[#0D0D0D] dark:text-[#E0E0E0] font-bold text-lg text-center uppercase tracking-tight">{displayContent}</p>
+            <div className="flex flex-col items-center justify-center p-14 bg-surface-container rounded-2xl border-2 border-dashed border-outline/30 shadow-card">
+                <Info className="text-on-surface-variant mb-4" size={40} />
+                <p className="text-on-surface font-bold text-lg text-center uppercase tracking-tight">{displayContent}</p>
             </div>
         );
     }
@@ -18,49 +18,37 @@ export const FoodLimitsView = ({ foodLimits, theme = 'orange' }) => {
     return (
         <div className="space-y-6 animate-fade-in pb-24">
             <div className="px-1 mb-2">
-                <h1 className="text-4xl sm:text-5xl md:text-7xl font-heading font-black tracking-tighter mb-1
-                               text-[#0D0D0D] section-dot
-                               dark:text-white dark:uppercase dark:tracking-[-0.04em] dark:section-dot-none">
-                    <span className="hidden dark:inline">SERVICE INSTRUCTIONS</span>
-                    <span className="dark:hidden">Service Instructions</span>
+                <h1 className="text-3xl sm:text-4xl md:text-5xl font-heading font-extrabold tracking-tight mb-1 text-on-surface">
+                    Service Instructions
                 </h1>
-                <p className="text-xs sm:text-sm text-[#0D0D0D] dark:text-[#A0A0A0] font-bold uppercase tracking-widest opacity-70">
-                    Mess Service Quality & Guidelines
+                <p className="text-xs sm:text-sm text-on-surface-variant font-medium tracking-wide">
+                    Mess Service Quality &amp; Guidelines
                 </p>
             </div>
 
-            <div className="bg-white dark:bg-[#1A1A1A] rounded-[2.5rem] border-[4px] border-primary overflow-hidden shadow-[0_8px_32px_rgba(0,0,0,0.06)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.45)] transition-all duration-300 hover:shadow-2xl">
+            <div className="bg-surface rounded-2xl border border-outline/20 overflow-hidden shadow-card transition-all duration-300">
                 <div className="p-4 sm:p-6 bg-primary flex justify-between items-center gap-3">
-                    <h3 className="text-base sm:text-lg font-black text-white dark:text-[#0D0D0D] uppercase tracking-widest flex items-center gap-2 flex-shrink-0">
+                    <h3 className="text-base sm:text-lg font-bold text-white uppercase tracking-wide flex items-center gap-2 flex-shrink-0">
                         <Utensils size={20} /> <span className="inline">Official Guidelines</span>
                     </h3>
-                    <div className="text-[9px] sm:text-[10px] font-black px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl tracking-wider uppercase bg-white/20 text-white flex-shrink-0">
+                    <div className="text-[10px] font-bold px-2.5 py-1 rounded-lg tracking-wider uppercase bg-white/20 text-white flex-shrink-0">
                         Standard
                     </div>
                 </div>
-                <div className="p-4 sm:p-8 md:p-12">
-                    <div className="space-y-4 p-4 sm:p-6 md:p-10 rounded-[2rem]
-                        bg-amber-500/5 border-2 border-amber-500/10
-                        dark:bg-amber-500/10 dark:border-amber-500/20">
+                <div className="p-4 sm:p-6 md:p-8">
+                    <div className="space-y-4 p-4 sm:p-6 rounded-xl bg-amber-500/10 border border-amber-500/20">
                         <div className="flex items-center gap-3 mb-2">
-                            <div className="bg-amber-500/20 p-2.5
-                                rounded-xl flex-shrink-0">
-                                <AlertTriangle size={18}
-                                    className="text-amber-600
-                                    dark:text-amber-400" />
+                            <div className="bg-amber-500/20 p-2 rounded-lg flex-shrink-0">
+                                <AlertTriangle size={18} className="text-amber-500" />
                             </div>
-                            <p className="text-[9px] sm:text-xs font-black text-amber-600
-                                dark:text-amber-400 uppercase tracking-widest">
+                            <p className="text-xs font-bold text-amber-500 uppercase tracking-wider">
                                 Official Service Instructions
                             </p>
                         </div>
-                        <p className="text-[#0D0D0D] dark:text-[#F0F0F0]
-                            text-sm sm:text-base md:text-lg font-bold leading-[1.9]
-                            whitespace-pre-wrap tracking-tight w-full">
+                        <p className="text-on-surface text-sm sm:text-base md:text-lg font-medium leading-relaxed whitespace-pre-wrap tracking-normal w-full">
                             {foodLimits}
                         </p>
-                        <div className="pt-4 border-t border-amber-500/10
-                            dark:border-amber-500/20">
+                        <div className="pt-4 border-t border-amber-500/20">
                             <p className="text-[10px] sm:text-[11px] font-black text-zinc-400
                                 dark:text-zinc-500 uppercase tracking-widest
                                 leading-relaxed">

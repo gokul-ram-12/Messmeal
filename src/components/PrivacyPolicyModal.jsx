@@ -13,16 +13,16 @@ export default function PrivacyPolicyModal({ isOpen, onAccept }) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[500] bg-black/85 backdrop-blur-sm">
-      <div className="mx-auto flex h-full w-full max-w-4xl flex-col bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-        <header className="border-b border-zinc-200 px-4 py-4 sm:px-6 dark:border-zinc-800">
+    <div className="fixed inset-0 z-[500] bg-black/85 backdrop-blur-sm p-2 sm:p-4 md:p-6 flex items-center justify-center">
+      <div className="flex h-full max-h-[92vh] w-full max-w-4xl flex-col rounded-2xl overflow-hidden bg-surface text-on-surface border border-outline/20 shadow-2xl">
+        <header className="border-b border-outline/20 px-4 py-4 sm:px-6 bg-surface-container">
           <div className="flex items-start gap-3">
-            <div className="rounded-xl bg-[#0057FF]/10 p-2 dark:bg-[#D4F000]/10">
-              <Shield className="h-5 w-5 text-[#0057FF] dark:text-[#D4F000]" />
+            <div className="rounded-xl bg-primary/10 p-2">
+              <Shield className="h-5 w-5 text-primary" />
             </div>
             <div>
-              <h2 className="text-lg font-bold sm:text-xl">Privacy Policy</h2>
-              <p className="text-xs text-zinc-600 dark:text-zinc-400">You must agree to continue using MessMeal.</p>
+              <h2 className="text-lg font-bold sm:text-xl text-on-surface">Privacy Policy</h2>
+              <p className="text-xs text-on-surface-variant">You must agree to continue using MessMeal.</p>
             </div>
           </div>
         </header>
@@ -72,7 +72,7 @@ export default function PrivacyPolicyModal({ isOpen, onAccept }) {
                 href={DPDP_ACT_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 font-semibold text-[#0057FF] underline underline-offset-2 dark:text-[#D4F000]"
+                className="inline-flex items-center gap-1 font-semibold text-primary underline underline-offset-2 dark:text-primary"
               >
                 Digital Personal Data Protection Act, 2023
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -82,7 +82,7 @@ export default function PrivacyPolicyModal({ isOpen, onAccept }) {
                 href={GDPR_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 font-semibold text-[#0057FF] underline underline-offset-2 dark:text-[#D4F000]"
+                className="inline-flex items-center gap-1 font-semibold text-primary underline underline-offset-2 dark:text-primary"
               >
                 General Data Protection Regulation
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -102,7 +102,7 @@ export default function PrivacyPolicyModal({ isOpen, onAccept }) {
               contact us at{' '}
               <a
                 href={`mailto:${CONTACT_EMAIL}`}
-                className="font-semibold text-[#0057FF] underline underline-offset-2 dark:text-[#D4F000]"
+                className="font-semibold text-primary underline underline-offset-2 dark:text-primary"
               >
                 {CONTACT_EMAIL}
               </a>
@@ -115,15 +115,15 @@ export default function PrivacyPolicyModal({ isOpen, onAccept }) {
           </section>
         </main>
 
-        <footer className="border-t border-zinc-200 px-4 py-4 sm:px-6 dark:border-zinc-800">
-          <label className="mb-3 flex items-start gap-3">
+        <footer className="border-t border-outline/20 px-4 py-4 sm:px-6 bg-surface-container">
+          <label className="mb-3 flex items-start gap-3 cursor-pointer">
             <input
               type="checkbox"
               checked={agreed}
               onChange={(e) => setAgreed(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-[#0057FF] focus:ring-[#0057FF] dark:border-zinc-700 dark:bg-zinc-900 dark:text-[#D4F000] dark:focus:ring-[#D4F000]"
+              className="mt-0.5 h-4 w-4 rounded border-outline/30 text-primary focus:ring-primary bg-surface shrink-0"
             />
-            <span className="text-sm text-zinc-700 dark:text-zinc-300">
+            <span className="text-xs sm:text-sm text-on-surface-variant leading-snug">
               I have read and agree to the Privacy Policy and Terms of Service.
             </span>
           </label>
@@ -132,7 +132,7 @@ export default function PrivacyPolicyModal({ isOpen, onAccept }) {
             type="button"
             disabled={!agreed}
             onClick={onAccept}
-            className="w-full rounded-xl bg-[#0057FF] px-4 py-3 text-sm font-bold uppercase tracking-wide text-white transition-all hover:bg-[#0047CC] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#D4F000] dark:text-[#0D0D0D] dark:hover:bg-[#C0DB00]"
+            className="w-full rounded-xl bg-primary px-4 py-3 text-sm font-bold uppercase tracking-wide text-on-primary transition-all hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 min-h-[44px]"
           >
             I Agree &amp; Continue
           </button>

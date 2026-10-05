@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged } from 'firebase/auth';
+import { signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged, signInWithEmailAndPassword } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db, appId, getMessagingInstance, getMissingFirebaseEnvVars, hasValidFirebaseConfig } from './lib/firebase';
 import { getToken } from 'firebase/messaging';
@@ -101,7 +101,7 @@ const App = () => {
         '(prefers-color-scheme: dark)'
       ).matches;
       return saved ? JSON.parse(saved) : {
-        theme: 'blue',
+        theme: 'light',
         darkMode: systemDark,
         fontScale: 1.0,
         avatar: 'boy'
@@ -111,7 +111,7 @@ const App = () => {
         '(prefers-color-scheme: dark)'
       ).matches;
       return {
-        theme: 'blue',
+        theme: 'light',
         darkMode: systemDark,
         fontScale: 1.0,
         avatar: 'boy'
@@ -129,15 +129,34 @@ const App = () => {
 
   useEffect(() => {
     const root = document.documentElement;
-    // Remove all possible theme classes
-    const themeClasses = ['theme-orange', 'theme-blue', 'theme-green', 'theme-purple', 'theme-indigo'];
+    // Remove all possible legacy and current theme classes
+    const themeClasses = [
+      'theme-orange', 'theme-blue', 'theme-green', 'theme-purple', 'theme-indigo',
+      'theme-light', 'theme-dark', 'theme-emerald', 'theme-apex',
+      'color-emerald', 'color-blue', 'color-purple', 'color-orange',
+      'dark'
+    ];
     themeClasses.forEach(cls => root.classList.remove(cls));
-    root.classList.remove('dark');
 
-    // Apply current preferences
-    if (settings.theme) root.classList.add(`theme-${settings.theme}`);
-    if (settings.darkMode) root.classList.add('dark');
-    root.style.fontSize = `${settings.fontScale * 16}px`;
+    // Normalize active theme
+    let activeTheme = settings.theme || (settings.darkMode ? 'dark' : 'light');
+    if (activeTheme === 'green') activeTheme = 'emerald';
+    if (!['light', 'dark', 'emerald', 'apex'].includes(activeTheme)) {
+      activeTheme = settings.darkMode ? 'dark' : 'light';
+    }
+
+    // Apply active theme
+    if (activeTheme === 'dark') {
+      root.classList.add('dark', 'theme-dark');
+    } else if (activeTheme === 'apex') {
+      root.classList.add('dark', 'theme-apex');
+    } else if (activeTheme === 'emerald') {
+      root.classList.add('theme-emerald');
+    } else {
+      root.classList.add('theme-light');
+    }
+
+    root.style.fontSize = `${(settings.fontScale || 1.0) * 16}px`;
   }, [settings.theme, settings.darkMode, settings.fontScale]);
 
   // Fetch Config
@@ -284,6 +303,41 @@ const App = () => {
 
     return () => clearInterval(interval);
   }, [user?.uid]);
+
+  const loginWithEmail = async (email, password) => {
+    setAuthError(null);
+    setActionLoading(true);
+    try {
+      const result = await signInWithEmailAndPassword(auth, email, password);
+      setIsBlocked(false);
+
+      const userRef = doc(db, 'artifacts', appId, 'users', result.user.uid);
+      const userSnap = await getDoc(userRef);
+
+      if (!userSnap.exists()) {
+        await setDoc(userRef, {
+          email,
+          name: 'Admin',
+          role: 'super_admin',
+          approved: true,
+          adminApproved: true,
+          createdAt: new Date().toISOString()
+        });
+        toast.success('Admin account initialized.');
+      } else {
+        const existingData = userSnap.data();
+        if (existingData.role !== 'super_admin') {
+            await updateDoc(userRef, { role: 'super_admin', approved: true });
+        }
+      }
+      setViewMode('admin');
+    } catch (error) {
+      console.error("Email login error:", error);
+      setAuthError("Invalid Admin credentials");
+      toast.error("Login failed. Check credentials.");
+      setActionLoading(false);
+    }
+  };
 
   const login = async (intendedRole) => {
     setAuthError(null);
@@ -469,8 +523,9 @@ const App = () => {
 
 
   const handleProfileComplete = async (profileData) => {
+    let updatePayload = null;
     try {
-      const updatePayload = {
+      updatePayload = {
         ...profileData,
         hostel: String(profileData.hostel || '').trim().toUpperCase(),
         messType: String(profileData.messType || '').trim().toUpperCase(),
@@ -541,24 +596,25 @@ const App = () => {
             {!user ? (
               <LandingPage
                 onLogin={login}
+                onEmailLogin={loginWithEmail}
                 loading={actionLoading}
                 error={authError}
               />
             ) : /* 2. Non-VIT email hard block */
             isBlocked ? (
               <div className="min-h-screen bg-page flex items-center justify-center p-4">
-                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="bg-white dark:bg-[#1A1A1A] p-8 rounded-[2rem] shadow-xl max-w-md w-full text-center border border-error/20">
+                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="bg-surface-container p-8 rounded-[2rem] shadow-xl max-w-md w-full text-center border border-error/20">
                   <div className="w-20 h-20 bg-error/10 rounded-full flex items-center justify-center mx-auto mb-6">
                     <Shield className="text-error" size={40} />
                   </div>
-                  <h2 className="text-2xl font-black text-dark dark:text-white mb-2 uppercase tracking-tight">Access Restricted</h2>
-                  <p className="text-zinc-500 dark:text-zinc-400 font-medium mb-8 leading-relaxed">
+                  <h2 className="text-2xl font-black text-on-surface mb-2 uppercase tracking-tight">Access Restricted</h2>
+                  <p className="text-on-surface-variant font-medium mb-8 leading-relaxed">
                     Only VIT-AP institutional emails are allowed.<br />
                     Please use your @vitapstudent.ac.in or @vitap.ac.in email to sign in.
                   </p>
                   <button
                     onClick={async () => { await signOut(auth); setIsBlocked(false); }}
-                    className="w-full py-4 bg-zinc-100 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/10 text-dark dark:text-white font-black rounded-2xl transition-all uppercase tracking-widest text-sm"
+                    className="w-full py-4 bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-black rounded-2xl transition-all uppercase tracking-widest text-sm"
                   >
                     Try Again
                   </button>
@@ -567,21 +623,21 @@ const App = () => {
             ) : /* 3. Revoked user */
             userData?.role === 'revoked' ? (
               <div className="min-h-screen bg-page flex items-center justify-center p-4">
-                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="bg-white dark:bg-[#1A1A1A] p-8 rounded-[2rem] shadow-xl max-w-md w-full text-center border border-error/20">
+                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="bg-surface-container p-8 rounded-[2rem] shadow-xl max-w-md w-full text-center border border-error/20">
                   <div className="w-20 h-20 bg-error/10 rounded-full flex items-center justify-center mx-auto mb-6">
                     <Shield className="text-error" size={40} />
                   </div>
-                  <h2 className="text-2xl font-black text-dark dark:text-white mb-2 uppercase tracking-tight">Access Denied</h2>
-                  <p className="text-zinc-500 dark:text-zinc-400 font-medium mb-8 leading-relaxed">
+                  <h2 className="text-2xl font-black text-on-surface mb-2 uppercase tracking-tight">Access Denied</h2>
+                  <p className="text-on-surface-variant font-medium mb-8 leading-relaxed">
                     Contact the mess admin. Your access has been restricted.
                   </p>
-                  <button onClick={logout} className="w-full py-4 bg-zinc-100 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/10 text-dark dark:text-white font-black rounded-2xl transition-all uppercase tracking-widest text-sm flex items-center justify-center gap-2">
+                  <button onClick={logout} className="w-full py-4 bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-black rounded-2xl transition-all uppercase tracking-widest text-sm flex items-center justify-center gap-2">
                     Logout from {user.email}
                   </button>
                 </motion.div>
               </div>
             ) : /* 4. Profile setup needed */
-            !userData?.hostel || !userData?.messType ? (
+            (!userData?.hostel || !userData?.messType) && userData?.role !== 'super_admin' ? (
               <ProfileSetupScreen
                 user={user}
                 userData={userData}

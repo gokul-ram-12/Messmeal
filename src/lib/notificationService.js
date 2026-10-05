@@ -1,53 +1,94 @@
 // src/lib/notificationService.js
-// Handles all in-app and service-worker notification scheduling for MessMeal.
+// Handles in-app, service-worker, and FCM push notifications for MessMeal.
 
 import { getTimeMinutes, format12H } from './utils';
 import { MEAL_ORDER, DEFAULT_MEAL_TIMINGS } from './constants';
+import { getToken } from 'firebase/messaging';
+import { getMessagingInstance, db, appId } from './firebase';
+import { doc, updateDoc, arrayUnion, serverTimestamp } from 'firebase/firestore';
 
 /** ─── Permission management ─────────────────────────────── */
 
 export const getNotifPermission = () => {
-    if (!('Notification' in window)) return 'unsupported';
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
     return Notification.permission; // 'default' | 'granted' | 'denied'
 };
 
 export const requestNotifPermission = async () => {
-    if (!('Notification' in window)) return 'unsupported';
-    const result = await Notification.requestPermission();
-    return result;
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    try {
+        const result = await Notification.requestPermission();
+        return result;
+    } catch (err) {
+        console.warn("Permission request error:", err);
+        return 'denied';
+    }
 };
 
-/** ─── Simple in-page notification helper ──────────────────── */
+/** ─── FCM Device Token Registration ─────────────────────── */
 
-const showLocalNotification = (title, body, icon = '/pwa-512x512.png') => {
+export const registerFCMToken = async (userId) => {
+    if (!userId) return null;
+    if (getNotifPermission() !== 'granted') return null;
+
+    try {
+        const messaging = getMessagingInstance();
+        if (!messaging) return null;
+
+        const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+        const token = await getToken(messaging, {
+            vapidKey: vapidKey || undefined
+        });
+
+        if (token) {
+            // Store token in student document in Firestore for backend push triggers
+            await updateDoc(doc(db, 'artifacts', appId, 'users', userId), {
+                fcmTokens: arrayUnion(token),
+                lastTokenSync: serverTimestamp()
+            });
+            return token;
+        }
+    } catch (err) {
+        console.warn("FCM token registration note:", err?.message || err);
+    }
+    return null;
+};
+
+/** ─── Robust local notification helper ──────────────────── */
+
+export const showLocalNotification = async (title, body, icon = '/pwa-512x512.png') => {
     if (getNotifPermission() !== 'granted') return;
 
-    // Prefer service-worker notification (works offline)
-    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-        navigator.serviceWorker.ready.then(reg => {
-            reg.showNotification(title, {
+    // Prefer service-worker notification (works on Android Chrome, desktop & iOS PWA)
+    if ('serviceWorker' in navigator) {
+        try {
+            const reg = await navigator.serviceWorker.ready;
+            await reg.showNotification(title, {
                 body,
                 icon,
                 badge: '/pwa-192x192.png',
                 tag: `messmeal-${Date.now()}`,
                 renotify: false,
                 vibrate: [200, 100, 200],
+                data: { url: '/' }
             });
-        }).catch(() => {
-            // Fallback to basic Notification API
-            new Notification(title, { body, icon });
-        });
-    } else {
-        try { new Notification(title, { body, icon }); } catch { /* ignore */ }
+            return;
+        } catch (swErr) {
+            console.warn("ServiceWorker showNotification failed, trying window fallback:", swErr);
+        }
+    }
+
+    // Window Notification fallback (desktop only)
+    try {
+        new Notification(title, { body, icon });
+    } catch {
+        // Safe ignore on mobile where new Notification() throws TypeError
     }
 };
 
 /** ─── Meal-time notification scheduler ─────────────────────
- *
- *  Schedules browser timeouts so that:
- *  - At the exact start minute of each meal, if notifPrefs.mealNotif is true,
- *    a notification fires with the meal name and today's menu.
- *  - Returns a cleanup function to clear all pending timeouts.
+ *  Schedules browser timeouts so that at meal start minute,
+ *  a notification fires with the meal name and menu.
  */
 
 let _scheduledTimers = [];
@@ -59,7 +100,7 @@ export const clearMealNotifTimers = () => {
 
 export const scheduleMealNotifications = ({
     activeTimings,
-    menu,        // today's menu object { breakfast, lunch, snacks, dinner }
+    menu,        // menu object { breakfast, lunch, snacks, dinner }
     notifPrefs,  // { mealNotif: bool, noticeNotif: bool }
 }) => {
     clearMealNotifTimers();
@@ -74,16 +115,14 @@ export const scheduleMealNotifications = ({
         const timing = activeTimings?.[meal] || DEFAULT_MEAL_TIMINGS[meal];
         if (!timing?.start) return;
 
-        const startMin = getTimeMinutes(timing.start);
         const [h, m] = timing.start.split(':').map(Number);
-
         const mealTime = new Date(todayMidnight);
         mealTime.setHours(h, m, 0, 0);
 
         const msUntil = mealTime.getTime() - now.getTime();
-        if (msUntil < 0) return; // Already past this meal today
+        if (msUntil <= 0) return; // Already past this meal today
 
-        const menuText = menu?.[meal.toLowerCase()] || 'Menu not updated yet.';
+        const menuText = menu?.[meal.toLowerCase()] || 'Menu is being served.';
         const formattedTime = format12H(timing.start);
 
         const timerId = setTimeout(() => {
@@ -97,12 +136,7 @@ export const scheduleMealNotifications = ({
     });
 };
 
-/** ─── Notice push notification helper ──────────────────────
- *
- *  Called whenever a new notice is detected (from the Firestore listener).
- *  Only fires if notifPrefs.noticeNotif is true and the notice is new
- *  (not previously shown – tracked in sessionStorage).
- */
+/** ─── Notice push notification helper ────────────────────── */
 
 export const maybeNotifyNotice = (notice, notifPrefs) => {
     if (!notifPrefs?.noticeNotif) return;
