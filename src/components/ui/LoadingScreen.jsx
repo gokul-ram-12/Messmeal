@@ -17,12 +17,12 @@ export const BouncingLogoScreen = ({ onComplete }) => {
 
     return (
         <div className="fixed inset-0 bg-page z-50 flex flex-col items-center justify-center">
-            <div className="animate-bounce bg-surface p-4 rounded-2xl shadow-card border border-zinc-200">
-                <Utensils size={48} className="text-primary" />
+            <div className="animate-bounce bg-surface p-3 rounded-2xl shadow-card border border-outline/20">
+                <img src="/logo.png" alt="MessMeal Logo" className="w-16 h-16 object-contain" />
             </div>
-            <h2 className="text-3xl font-heading font-black text-dark tracking-tight mt-6 leading-none">MessMeal</h2>
+            <h2 className="text-3xl font-heading font-black text-on-surface tracking-tight mt-6 leading-none">MessMeal</h2>
             <p className="inline-block text-[10px] font-black uppercase tracking-[0.3em] text-primary bg-primary/10 px-4 py-1 rounded -mt-1.5 opacity-100">eat on time be on time</p>
-            <p className="text-mid font-medium mt-2">Saving your changes...</p>
+            <p className="text-on-surface-variant font-medium mt-2">Saving your changes...</p>
         </div>
     );
 };

@@ -6784,6 +6784,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
             `}>
                 <div className="flex items-center gap-3 px-5 py-4 border-b border-outline/20">
+                    <img src="/logo.png" alt="MessMeal" className="w-9 h-9 object-contain drop-shadow-sm flex-shrink-0" />
                     <div className="min-w-0">
                         <h1 className="text-xl tracking-tight text-on-surface leading-none">
                             <span className="font-brand-mess font-bold text-primary">Mess</span>

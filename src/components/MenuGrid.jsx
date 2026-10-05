@@ -199,25 +199,44 @@ export const MenuGrid = ({
                         };
                     }
 
-                    let cardClass = bannerData ? bannerData.border : "border-outline/30";
-                    let badgeClass = "bg-surface-container text-on-surface-variant";
+                    const mealThemes = {
+                        Breakfast: {
+                            headerBg: 'bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600',
+                            border: 'border-orange-500/30 dark:border-orange-500/25',
+                            ongoing: 'border-2 border-orange-500 ring-4 ring-orange-500/30 shadow-[0_12px_36px_rgba(249,115,22,0.25)]'
+                        },
+                        Lunch: {
+                            headerBg: 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700',
+                            border: 'border-emerald-500/30 dark:border-emerald-500/25',
+                            ongoing: 'border-2 border-emerald-500 ring-4 ring-emerald-500/30 shadow-[0_12px_36px_rgba(16,185,129,0.25)]'
+                        },
+                        Snacks: {
+                            headerBg: 'bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600',
+                            border: 'border-amber-500/30 dark:border-amber-500/25',
+                            ongoing: 'border-2 border-amber-500 ring-4 ring-amber-500/30 shadow-[0_12px_36px_rgba(245,158,11,0.25)]'
+                        },
+                        Dinner: {
+                            headerBg: 'bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700',
+                            border: 'border-indigo-500/30 dark:border-indigo-500/25',
+                            ongoing: 'border-2 border-indigo-500 ring-4 ring-indigo-500/30 shadow-[0_12px_36px_rgba(99,102,241,0.25)]'
+                        }
+                    };
+
+                    const theme = mealThemes[meal] || mealThemes.Breakfast;
+                    let cardClass = bannerData ? bannerData.border : theme.border;
                     let statusLabel = status;
 
                     if (status === 'ONGOING') {
                         statusLabel = "Ongoing";
-                        cardClass = `${bannerData ? bannerData.border : 'border-2 border-primary'} ring-4 ring-primary/25 shadow-[0_12px_36px_rgba(127,203,68,0.22)] scale-[1.02] bg-surface relative z-10`;
-                        badgeClass = "bg-primary text-on-primary font-black shadow-sm flex items-center";
+                        cardClass = `${theme.ongoing} scale-[1.02] bg-surface relative z-10`;
                     } else if (status === 'COMPLETED') {
                         statusLabel = "Ended";
                         cardClass = `${cardClass} opacity-75`;
-                        badgeClass = "bg-surface-container text-on-surface-variant";
                     } else if (status === 'FUTURE_DAY') {
                         statusLabel = "Upcoming";
-                        badgeClass = "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20";
                     } else {
                         // UPCOMING TODAY
                         statusLabel = `Opens ${format12H(timing?.start)}`;
-                        badgeClass = "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20";
                     }
 
                     return (
@@ -231,9 +250,28 @@ export const MenuGrid = ({
                                 ${cardClass}
                             `}
                         >
+                            {/* Solid Themed Header Bar (Matching Official Service Instructions style) */}
+                            <div className={`p-4 sm:p-4.5 ${theme.headerBg} flex justify-between items-center gap-2.5 text-white shadow-sm`}>
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                    <IconComponent size={20} className="text-white shrink-0 drop-shadow-sm" />
+                                    <h3 className="font-heading font-extrabold text-base sm:text-lg text-white tracking-wide uppercase truncate drop-shadow-sm">
+                                        {meal}
+                                    </h3>
+                                </div>
+                                <div className="text-[10px] font-bold px-2.5 py-1 rounded-lg tracking-wider uppercase bg-white/20 text-white flex-shrink-0 flex items-center gap-1.5 backdrop-blur-sm shadow-sm">
+                                    {status === 'ONGOING' && (
+                                        <span className="relative flex h-2 w-2">
+                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-90"></span>
+                                            <span className="relative inline-flex rounded-full h-2 w-2 bg-white"></span>
+                                        </span>
+                                    )}
+                                    {status === 'ONGOING' ? 'LIVE • ONGOING' : statusLabel}
+                                </div>
+                            </div>
+
                             {/* Special Highlight Banner */}
                             {bannerData && (
-                                <div className={`px-4 py-2.5 flex items-center justify-between gap-2 border-b ${bannerData.bg}`}>
+                                <div className="m-3 mb-0 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-between gap-2">
                                     <div className="flex items-center gap-2 min-w-0">
                                         <span className="text-base shrink-0 animate-bounce">{bannerData.emoji}</span>
                                         <div className="min-w-0">
@@ -256,27 +294,6 @@ export const MenuGrid = ({
                                     </div>
                                 </div>
                             )}
-
-                            {/* Card Header */}
-                            <div className="p-4 sm:p-5 flex justify-between items-center gap-2 border-b border-outline/20">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${status === 'ONGOING' ? 'bg-primary text-on-primary shadow-sm' : 'bg-primary/10 text-primary'}`}>
-                                        <IconComponent size={18} />
-                                    </div>
-                                    <h3 className="font-heading font-bold text-base sm:text-lg text-on-surface tracking-tight truncate">
-                                        {meal}
-                                    </h3>
-                                </div>
-                                <span className={`shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider ${badgeClass}`}>
-                                    {status === 'ONGOING' && (
-                                        <span className="relative flex h-2 w-2 mr-1.5">
-                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-85"></span>
-                                            <span className="relative inline-flex rounded-full h-2 w-2 bg-white"></span>
-                                        </span>
-                                    )}
-                                    {statusLabel}
-                                </span>
-                            </div>
 
                             {/* Menu Items List */}
                             <div className="p-4 sm:p-5 flex-grow">

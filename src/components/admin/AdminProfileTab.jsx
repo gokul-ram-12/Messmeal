@@ -45,25 +45,6 @@ export const AdminProfileTab = (props) => {
                                     </p>
                                 </div>
 
-                                <div className="flex items-center justify-between p-4 bg-surface-container dark:bg-black/20 border border-outline/20 rounded-2xl">
-                                    <span className="text-sm font-bold text-on-surface-variant dark:text-on-surface-variant uppercase tracking-widest flex items-center gap-2">
-                                        Appearance
-                                    </span>
-                                    <div className="flex items-center gap-2 bg-zinc-200 dark:bg-black/40 p-1 rounded-full">
-                                        <button
-                                            onClick={() => updateSettings?.({ darkMode: false })}
-                                            className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest transition-all ${!settings?.darkMode ? 'bg-surface text-on-surface shadow-sm' : 'text-zinc-500'}`}
-                                        >
-                                            Light
-                                        </button>
-                                        <button
-                                            onClick={() => updateSettings?.({ darkMode: true })}
-                                            className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest transition-all ${settings?.darkMode ? 'bg-primary text-on-surface shadow-sm' : 'text-zinc-500'}`}
-                                        >
-                                            Dark
-                                        </button>
-                                    </div>
-                                </div>
 
                                 {/* Avatar Selection */}
                                 <div className="space-y-2 p-4 bg-surface-container dark:bg-black/20 border border-outline/20 rounded-2xl flex flex-col items-center">

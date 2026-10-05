@@ -830,7 +830,8 @@ Keep the health tip short, practical and encouraging.`;
             {/* ── HEADER ─────────────────────────────────────────────── */}
             <header className="fixed top-0 left-0 right-0 z-40 bg-surface text-on-surface border-b border-outline/20 px-3 sm:px-4 py-2 sm:py-3 shadow-card">
                 <div className="max-w-7xl mx-auto flex justify-between items-center gap-2 sm:gap-3">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5 sm:gap-3">
+                        <img src="/logo.png" alt="MessMeal" className="w-8 h-8 sm:w-9 sm:h-9 object-contain drop-shadow-sm flex-shrink-0" />
                         <div>
                             <div className="min-w-0">
                                 <h1 className="text-xl tracking-tight text-on-surface leading-none">
@@ -893,40 +894,55 @@ Keep the health tip short, practical and encouraging.`;
                             </button>
 
                             {showNotifPanel && (
-                                <div className="fixed right-2 left-2 sm:absolute sm:left-auto sm:right-0 sm:w-80 top-16 sm:top-full sm:mt-2 bg-surface-container rounded-2xl shadow-2xl border border-outline/20 z-[60] overflow-hidden">
+                                <div className="fixed right-2 left-2 sm:absolute sm:left-auto sm:right-0 sm:w-88 top-16 sm:top-full sm:mt-2 bg-surface-container dark:bg-[#0F141E] rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.6)] border border-outline/30 dark:border-white/10 z-[60] overflow-hidden backdrop-blur-xl animate-fade-in">
                                     {/* Header */}
-                                    <div className="flex items-center justify-between px-4 py-3 border-b border-outline/10">
-                                        <h3 className="font-heading font-black text-sm text-on-surface">Notifications</h3>
+                                    <div className="flex items-center justify-between px-4 py-3.5 bg-surface-container-high dark:bg-[#151C28] border-b border-outline/20 dark:border-white/10">
+                                        <div className="flex items-center gap-2">
+                                            <h3 className="font-heading font-black text-sm text-on-surface dark:text-white">Notifications</h3>
+                                            {inAppNotifs.filter(n => !n.read).length > 0 && (
+                                                <span className="bg-primary/20 dark:bg-primary/30 text-primary text-[10px] font-black px-2 py-0.5 rounded-full border border-primary/30">
+                                                    {inAppNotifs.filter(n => !n.read).length} new
+                                                </span>
+                                            )}
+                                        </div>
                                         <div className="flex items-center gap-2">
                                             {inAppNotifs.length > 0 && (
                                                 <button
                                                     onClick={() => { saveNotifs([]); setShowNotifPanel(false); }}
-                                                    className="text-[10px] font-black text-zinc-400 hover:text-error uppercase tracking-widest"
+                                                    className="text-[10px] font-bold text-on-surface-variant hover:text-error dark:text-zinc-400 dark:hover:text-rose-400 uppercase tracking-widest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-colors"
                                                 >
                                                     Clear all
                                                 </button>
                                             )}
                                             <button
                                                 onClick={() => setShowNotifPanel(false)}
-                                                className="text-zinc-400 hover:text-zinc-600 dark:hover:text-white"
+                                                className="p-1 rounded-lg text-on-surface-variant hover:text-on-surface dark:text-zinc-400 dark:hover:text-white hover:bg-surface-container-highest transition-colors"
+                                                title="Close"
                                             >
-                                                <X size={14} />
+                                                <X size={15} />
                                             </button>
                                         </div>
                                     </div>
 
                                     {/* Notification list */}
-                                    <div className="max-h-80 overflow-y-auto">
+                                    <div className="max-h-80 overflow-y-auto divide-y divide-outline/10 dark:divide-white/[0.06]">
                                         {inAppNotifs.length === 0 ? (
-                                            <div className="py-8 text-center">
-                                                <Bell size={24} className="mx-auto text-zinc-300 mb-2" />
-                                                <p className="text-xs font-bold text-zinc-400 uppercase tracking-widest">No notifications</p>
+                                            <div className="py-10 text-center bg-surface-container-lowest/50 dark:bg-[#080B10]/40">
+                                                <div className="w-12 h-12 rounded-2xl bg-surface-container-high dark:bg-white/5 border border-outline/20 dark:border-white/10 flex items-center justify-center mx-auto mb-3 text-on-surface-variant dark:text-zinc-400">
+                                                    <Bell size={22} />
+                                                </div>
+                                                <p className="text-xs font-bold text-on-surface dark:text-zinc-200 uppercase tracking-wider">No notifications</p>
+                                                <p className="text-[11px] text-on-surface-variant dark:text-zinc-400 mt-1">You're all caught up with dining alerts</p>
                                             </div>
                                         ) : (
                                             inAppNotifs.map(notif => (
                                                 <div
                                                     key={notif.id}
-                                                    className={`px-4 py-3 border-b border-zinc-50 dark:border-white/5 last:border-0 cursor-pointer ${!notif.read ? 'bg-blue-50/50 dark:bg-surface/5' : ''}`}
+                                                    className={`px-4 py-3.5 transition-colors cursor-pointer ${
+                                                        !notif.read
+                                                            ? 'bg-primary/10 dark:bg-[#1B291A]/80 border-l-3 border-primary'
+                                                            : 'hover:bg-surface-container-highest/60 dark:hover:bg-white/[0.04]'
+                                                    }`}
                                                     onClick={() => {
                                                         const updated = inAppNotifs.map(n =>
                                                             n.id === notif.id ? { ...n, read: true } : n
@@ -935,16 +951,20 @@ Keep the health tip short, practical and encouraging.`;
                                                     }}
                                                 >
                                                     <div className="flex items-start gap-3">
-                                                        <div className={`p-1.5 rounded-lg flex-shrink-0 ${notif.type === 'notice' ? 'bg-amber-100 dark:bg-amber-500/20' : 'bg-blue-100 dark:bg-blue-500/10'}`}>
+                                                        <div className={`p-2 rounded-xl flex-shrink-0 ${
+                                                            notif.type === 'notice'
+                                                                ? 'bg-amber-500/15 dark:bg-amber-500/25 text-amber-500'
+                                                                : 'bg-primary/15 dark:bg-primary/25 text-primary'
+                                                        }`}>
                                                             {notif.type === 'notice'
-                                                                ? <Megaphone size={12} className="text-amber-500" />
-                                                                : <Utensils size={12} className="text-primary" />
+                                                                ? <Megaphone size={14} />
+                                                                : <Utensils size={14} />
                                                             }
                                                         </div>
                                                         <div className="flex-1 min-w-0">
-                                                            <p className="text-xs font-black text-on-surface mb-0.5">{notif.title}</p>
-                                                            <p className="text-[11px] text-zinc-500 leading-relaxed line-clamp-2">{notif.message}</p>
-                                                            <p className="text-[10px] text-zinc-400 font-bold mt-1">
+                                                            <p className="text-xs font-extrabold text-on-surface dark:text-white mb-0.5 tracking-tight">{notif.title}</p>
+                                                            <p className="text-[11px] text-on-surface-variant dark:text-zinc-300 font-medium leading-relaxed line-clamp-2">{notif.message}</p>
+                                                            <p className="text-[10px] text-on-surface-variant/70 dark:text-zinc-400 font-semibold mt-1">
                                                                 {(() => {
                                                                     const diff = Date.now() - notif.timestamp;
                                                                     const mins = Math.floor(diff / 60000);
@@ -956,7 +976,7 @@ Keep the health tip short, practical and encouraging.`;
                                                             </p>
                                                         </div>
                                                         {!notif.read && (
-                                                            <span className="w-2 h-2 rounded-full bg-primary flex-shrink-0 mt-1" />
+                                                            <span className="w-2 h-2 rounded-full bg-primary flex-shrink-0 mt-1.5 shadow-[0_0_8px_rgba(127,203,68,0.8)]" />
                                                         )}
                                                     </div>
                                                 </div>
@@ -1259,51 +1279,71 @@ Keep the health tip short, practical and encouraging.`;
                                         }
                                     }
 
-                                    let cardStyle = "rounded-3xl border border-outline/30 bg-surface text-on-surface shadow-sm hover:shadow-card transition-all duration-300";
-                                    let headerBg = "bg-surface-container-high text-on-surface border-b border-outline/20";
-                                    let titleColor = "text-on-surface";
+                                    const mealThemes = {
+                                        Breakfast: {
+                                            headerBg: 'bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600',
+                                            border: 'border-orange-500/30 dark:border-orange-500/25',
+                                            ongoing: 'border-2 border-orange-500 ring-4 ring-orange-500/30 shadow-[0_12px_36px_rgba(249,115,22,0.25)]'
+                                        },
+                                        Lunch: {
+                                            headerBg: 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700',
+                                            border: 'border-emerald-500/30 dark:border-emerald-500/25',
+                                            ongoing: 'border-2 border-emerald-500 ring-4 ring-emerald-500/30 shadow-[0_12px_36px_rgba(16,185,129,0.25)]'
+                                        },
+                                        Snacks: {
+                                            headerBg: 'bg-gradient-to-r from-orange-500 via-amber-500 to-orange-600',
+                                            border: 'border-amber-500/30 dark:border-amber-500/25',
+                                            ongoing: 'border-2 border-amber-500 ring-4 ring-amber-500/30 shadow-[0_12px_36px_rgba(245,158,11,0.25)]'
+                                        },
+                                        Dinner: {
+                                            headerBg: 'bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700',
+                                            border: 'border-indigo-500/30 dark:border-indigo-500/25',
+                                            ongoing: 'border-2 border-indigo-500 ring-4 ring-indigo-500/30 shadow-[0_12px_36px_rgba(99,102,241,0.25)]'
+                                        }
+                                    };
+                                    const mTheme = mealThemes[meal] || mealThemes.Breakfast;
+
+                                    let cardStyle = `rounded-3xl border ${mTheme.border} bg-surface text-on-surface shadow-sm hover:shadow-card transition-all duration-300`;
+                                    let headerBg = `${mTheme.headerBg} text-white`;
 
                                     if (isOngoing) {
-                                        cardStyle = "rounded-3xl border-2 border-primary ring-4 ring-primary/25 shadow-[0_12px_36px_rgba(127,203,68,0.22)] scale-[1.015] bg-surface relative z-10 transition-all duration-300";
-                                        headerBg = "bg-primary text-on-primary";
-                                        titleColor = "text-on-primary";
+                                        cardStyle = `rounded-3xl ${mTheme.ongoing} scale-[1.015] bg-surface relative z-10 transition-all duration-300`;
+                                        headerBg = `${mTheme.headerBg} text-white`;
                                     } else if (mealSubmitted) {
                                         cardStyle = "rounded-3xl border border-primary/40 bg-primary/5 shadow-sm transition-all duration-300";
-                                        headerBg = "bg-primary/10 text-primary border-b border-primary/20";
-                                        titleColor = "text-primary";
+                                        headerBg = `${mTheme.headerBg} text-white opacity-95`;
                                     } else if (!allowed) {
                                         cardStyle = "rounded-3xl border border-outline/15 bg-surface-container opacity-60 transition-all duration-300";
-                                        headerBg = "bg-surface-container text-on-surface-variant border-b border-outline/10";
-                                        titleColor = "text-on-surface-variant";
+                                        headerBg = `${mTheme.headerBg} text-white opacity-80`;
                                     }
 
                                     return (
                                         <div key={meal} className={`overflow-hidden ${cardStyle}`}>
-                                            {/* Header */}
-                                            <div className={`px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between flex-wrap gap-2 ${headerBg}`}>
-                                                <h4 className={`font-heading font-black tracking-tight text-lg uppercase ${titleColor}`}>{meal}</h4>
+                                            {/* Solid Themed Header */}
+                                            <div className={`px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between flex-wrap gap-2 text-white shadow-sm ${headerBg}`}>
+                                                <h4 className="font-heading font-extrabold tracking-wide text-base sm:text-lg uppercase text-white drop-shadow-sm">{meal}</h4>
                                                 <div className="flex items-center gap-2">
                                                     {isOngoing && (
-                                                        <span className="bg-black/20 text-white text-[11px] font-black px-3.5 py-1.5 rounded-full uppercase tracking-wider flex items-center gap-1.5 border border-white/20 shadow-sm">
+                                                        <span className="bg-white/20 text-white text-[11px] font-black px-3.5 py-1.5 rounded-lg uppercase tracking-wider flex items-center gap-1.5 border border-white/20 shadow-sm backdrop-blur-sm">
                                                             <span className="relative flex h-2 w-2">
-                                                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-85"></span>
+                                                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-90"></span>
                                                                 <span className="relative inline-flex rounded-full h-2 w-2 bg-white"></span>
                                                             </span>
                                                             LIVE • ONGOING
                                                         </span>
                                                     )}
                                                     {opensText && !isOngoing && (
-                                                        <span className="bg-surface-container-highest text-on-surface-variant text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider border border-outline/20">
+                                                        <span className="bg-white/20 text-white text-[10px] font-bold px-3 py-1.5 rounded-lg uppercase tracking-wider backdrop-blur-sm shadow-sm">
                                                             {opensText}
                                                         </span>
                                                     )}
                                                     {mealSubmitted && (
-                                                        <span className="bg-primary/20 text-primary text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider border border-primary/30">
+                                                        <span className="bg-white/25 text-white text-[10px] font-black px-3 py-1.5 rounded-lg uppercase tracking-wider border border-white/30 backdrop-blur-sm shadow-sm">
                                                             SUBMITTED
                                                         </span>
                                                     )}
                                                     {!allowed && !mealSubmitted && (
-                                                        <span className="bg-surface-container text-on-surface-variant/80 text-[10px] font-black px-3 py-1.5 rounded-full uppercase tracking-wider">
+                                                        <span className="bg-white/20 text-white text-[10px] font-bold px-3 py-1.5 rounded-lg uppercase tracking-wider backdrop-blur-sm">
                                                             {message || 'Pending'}
                                                         </span>
                                                     )}
@@ -1815,25 +1855,7 @@ Keep the health tip short, practical and encouraging.`;
                                     </p>
                                 </div>
 
-                                <div className="flex items-center justify-between p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
-                                    <span className="text-sm font-bold text-mid uppercase tracking-widest flex items-center gap-2">
-                                        Appearance
-                                    </span>
-                                    <div className="flex items-center gap-2 bg-zinc-100 dark:bg-black/20 p-1 rounded-pill">
-                                        <button
-                                            onClick={() => updateSettings?.({ darkMode: false })}
-                                            className={`px-3 py-1 rounded-pill text-[10px] font-black uppercase tracking-widest transition-all ${!settings?.darkMode ? 'bg-surface text-on-surface shadow-sm' : 'text-zinc-500'}`}
-                                        >
-                                            Light
-                                        </button>
-                                        <button
-                                            onClick={() => updateSettings?.({ darkMode: true })}
-                                            className={`px-3 py-1 rounded-pill text-[10px] font-black uppercase tracking-widest transition-all ${settings?.darkMode ? 'bg-primary text-dark shadow-sm' : 'text-zinc-500'}`}
-                                        >
-                                            Dark
-                                        </button>
-                                    </div>
-                                </div>
+
 
                                 {/* Theme Selector Section */}
                                 <div className="p-4 bg-surface border border-outline/30 rounded-2xl shadow-sm">
