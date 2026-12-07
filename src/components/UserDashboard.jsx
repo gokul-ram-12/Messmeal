@@ -1,23 +1,24 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { motion } from 'framer-motion';
 import { collection, addDoc, query, where, onSnapshot, doc, setDoc, updateDoc, getDocs, serverTimestamp, orderBy, limit } from 'firebase/firestore';
 import { db, appId } from '../lib/firebase';
 import { Utensils, User, LogOut, Camera, Shield, MessageSquare, Star, X, CheckCircle2, AlertTriangle, Clock4, Lock as LockIcon, Megaphone, RefreshCw, FileText, Image as ImageIcon, PlusCircle, Bell, BellOff, BellRing } from 'lucide-react';
-import { scheduleMealNotifications, clearMealNotifTimers, maybeNotifyNotice, getNotifPermission, requestNotifPermission, registerFCMToken, showLocalNotification } from '../lib/notificationService';
-import { format, getHours, getMinutes } from 'date-fns';
+import { scheduleMealNotifications, clearMealNotifTimers, maybeNotifyNotice, getNotifPermission, requestNotifPermission, registerFCMToken, showLocalNotification, playNotificationSound, subscribeForegroundFCM } from '../lib/notificationService';
+import { format } from 'date-fns';
 import { toast } from 'react-hot-toast';
 
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 import { Badge } from './ui/Badge';
+import { Select } from './ui/Select';
 import { OfflineIndicator } from './ui/OfflineIndicator';
+import { DefaultAvatar } from './ui/DefaultAvatar';
 import { BouncingLogoScreen } from './ui/LoadingScreen';
 import { DateStrip } from './DateStrip';
 import { MenuGrid } from './MenuGrid';
 import { FoodLimitsView } from './FoodLimitsView';
 import { ProfileSetupScreen } from './ProfileSetup';
 import { SuccessModal } from './ui/SuccessModal';
-import { callGemini, getMealStatus, getTimeMinutes, compressImage, extractStudentRegNo, isFacultyAccount, getAvatarUrl } from '../lib/utils';
+import { getTimeMinutes, compressImage, extractStudentRegNo, isFacultyAccount } from '../lib/utils';
 import { DEFAULT_MEAL_TIMINGS, MEAL_ORDER, DEFAULT_RATING_WINDOW, DEFAULT_TAGLINE, MEAL_ACCENTS } from '../lib/constants';
 import { UnifiedFeedbackModal } from './UnifiedFeedbackModal';
 import { CommitteeChecklist } from './CommitteeChecklist';
@@ -122,8 +123,6 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
     const [submittedRatings, setSubmittedRatings] = useState({});
     const [notices, setNotices] = useState([]);
     const [isLoadingNotices, setIsLoadingNotices] = useState(true);
-    const [nutritionTips, setNutritionTips] = useState({});
-    const [aiLoading, setAiLoading] = useState(null);
     const [proofFiles, setProofFiles] = useState([]); // Array of strings (base64)
     const [userActivity, setUserActivity] = useState([]);
 
@@ -139,6 +138,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
     const [successModal, setSuccessModal] = useState({ isOpen: false, title: '', message: '' });
     const [showChecklist, setShowChecklist] = useState(false);
     const isFirstNoticeLoad = React.useRef(true);
+    const seenNoticeIdsRef = React.useRef(new Set());
     const isSubmittingRef = React.useRef(false);
     const [dismissedNotices, setDismissedNotices] =
         useState(() => {
@@ -178,7 +178,6 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
         () => (!isFaculty ? (extractStudentRegNo(user?.email || userData?.email) || userData?.registrationId || '') : ''),
         [isFaculty, user?.email, userData?.email, userData?.registrationId]
     );
-    const activeAvatar = userData?.avatar || settings?.avatar || 'boy';
 
     // ── In-app notification bell ──────────────────────────────────────────
     const [inAppNotifs, setInAppNotifs] = useState(() => {
@@ -211,6 +210,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
         const id = customId || `${type}_${Date.now()}`;
         const notif = { id, type, title, message, timestamp: Date.now(), read: false };
         setInAppNotifs(prev => {
+            if (prev.some(n => n.id === id)) return prev;
             const updated = [notif, ...prev];
             try {
                 const key = `messmeal_notifs_${user?.uid || 'guest'}`;
@@ -276,12 +276,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                 key: 'registrationId',
                 label: 'Registration Number',
                 done: !!(resolvedStudentRegNo || userData.registrationId?.trim())
-            }] : []),
-            {
-                key: 'avatar',
-                label: 'Avatar',
-                done: !!userData.avatar
-            }
+            }] : [])
         ];
         const done = fields.filter(f => f.done).length;
         const percent = Math.round(
@@ -420,9 +415,35 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
         return () => unsub();
     }, [user?.uid, selectedDate]);
 
-    // Fetch notices
+    const notifPrefsRef = React.useRef(notifPrefs);
+    useEffect(() => {
+        notifPrefsRef.current = notifPrefs;
+    }, [notifPrefs]);
+
+    // Foreground FCM push listener (ensures sound + live toast when app is open)
+    useEffect(() => {
+        let unsubscribe = () => {};
+        subscribeForegroundFCM((payload) => {
+            const title = payload?.notification?.title || payload?.data?.title || 'MessMeal Update';
+            const body = payload?.notification?.body || payload?.data?.body || '';
+            playNotificationSound();
+            addNotif('fcm', title, body, `fcm_${Date.now()}`);
+            toast(body ? `${title}: ${body}` : title, { icon: '🔔', duration: 6000 });
+            if (getNotifPermission() === 'granted') {
+                showLocalNotification(title, body);
+            }
+        }).then((unsub) => {
+            if (typeof unsub === 'function') unsubscribe = unsub;
+        });
+        return () => unsubscribe();
+    }, []);
+
+    // Fetch notices (real-time listener with live sound + in-app toast + OS notification)
     useEffect(() => {
         if (!userData?.hostel) return;
+        isFirstNoticeLoad.current = true;
+        seenNoticeIdsRef.current = new Set();
+
         const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'notices'), orderBy('createdAt', 'desc'), limit(20));
         setIsLoadingNotices(true);
         const unsub = onSnapshot(q, (snap) => {
@@ -431,7 +452,6 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
             const m = normalizeMessType(userData?.messType);
             const today = new Date().toLocaleDateString('en-CA');
             const relevant = allNotices.filter(n => {
-                // Expiry Check
                 if (n.expiresAt && n.expiresAt < today) return false;
 
                 const targetHostels = Array.isArray(n.targetHostels) ? n.targetHostels.map(x => String(x).trim().toUpperCase()) : (n.hostel ? [String(n.hostel).trim().toUpperCase()] : ['ALL']);
@@ -442,16 +462,28 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                     (targetMessTypes.includes('ALL') || targetMessTypes.includes(m));
             });
             setNotices(relevant);
-            // Fire notice notifications for relevant new notices — skip first load to avoid flooding
-            if (!isFirstNoticeLoad.current) {
-                relevant.forEach(notice => maybeNotifyNotice(notice, notifPrefs));
+
+            if (isFirstNoticeLoad.current) {
+                relevant.forEach(n => seenNoticeIdsRef.current.add(n.id));
+                isFirstNoticeLoad.current = false;
+            } else {
+                const prefs = notifPrefsRef.current;
+                relevant.forEach(notice => {
+                    if (!seenNoticeIdsRef.current.has(notice.id)) {
+                        seenNoticeIdsRef.current.add(notice.id);
+                        if (prefs?.noticeNotif !== false) {
+                            playNotificationSound();
+                            toast(`📢 ${notice.title}${notice.message ? ` — ${notice.message}` : ''}`, {
+                                duration: 6000
+                            });
+                            maybeNotifyNotice(notice, prefs);
+                        }
+                    }
+                });
             }
-            isFirstNoticeLoad.current = false;
+
             relevant.forEach(notice => {
-                const notifId = `notice_${notice.id}`;
-                if (!inAppNotifs.some(n => n.id === notifId)) {
-                    addNotif('notice', notice.title, notice.message, notifId);
-                }
+                addNotif('notice', notice.title, notice.message, `notice_${notice.id}`);
             });
             setIsLoadingNotices(false);
         }, (err) => {
@@ -596,6 +628,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
 
             await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'ratings'), {
                 studentId: user.uid,
+                email: String(user?.email || userData?.email || '').trim().toLowerCase(),
                 registrationId: isFaculty ? '' : (resolvedStudentRegNo || userData?.registrationId || ''),
                 studentName: userData.name,
                 hostel: userData.hostel,
@@ -680,6 +713,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
         try {
             await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'proofs'), {
                 studentId: user.uid,
+                email: String(user?.email || userData?.email || '').trim().toLowerCase(),
                 registrationId: isFaculty ? '' : (resolvedStudentRegNo || userData?.registrationId || ''),
                 studentName: userData.name,
                 hostel: userData.hostel?.trim().toUpperCase() || '',
@@ -703,39 +737,6 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
             toast.error("Failed to submit complaint");
         }
         setSubmitting(false);
-    };
-
-    const handleNutritionAnalysis = async (meal, menuText) => {
-        setAiLoading(meal);
-        try {
-            if (!config?.geminiApiKey) {
-                setNutritionTips(prev => ({
-                    ...prev,
-                    [meal]: 'Nutrition analysis not configured. Admin must add a Gemini API key in Settings.'
-                }));
-                setAiLoading(null);
-                return;
-            }
-
-            const geminiPrompt = `You are a nutrition expert familiar with Indian college mess food.
-Analyze this meal: "${menuText}"
-
-Give a response in exactly this format:
-Est. [X] kcal | P: [X]g, C: [X]g, F: [X]g
-💡 [One friendly health tip about this meal in 1 sentence]
-
-Base estimates on typical Indian college serving sizes.
-Keep the health tip short, practical and encouraging.`;
-
-            const result = await callGemini(geminiPrompt, config.geminiApiKey);
-            setNutritionTips(prev => ({ ...prev, [meal]: result }));
-        } catch (e) {
-            setNutritionTips(prev => ({
-                ...prev,
-                [meal]: 'Nutrition service temporarily unavailable.'
-            }));
-        }
-        setAiLoading(null);
     };
 
     const updateProfile = async (updates) => {
@@ -861,9 +862,9 @@ Keep the health tip short, practical and encouraging.`;
                         {canSwitchToAdmin && (
                             <button
                                 onClick={onSwitchToAdmin}
-                                className="bg-primary hover:brightness-90 text-white shadow-md shadow-primary/20 px-4 py-2 rounded-xl flex items-center gap-1.5 text-xs font-bold transition-all"
+                                className="bg-primary hover:brightness-90 text-on-primary shadow-md shadow-primary/20 px-4 py-2 rounded-xl flex items-center gap-1.5 text-xs font-bold transition-all"
                             >
-                                <Shield size={14} className="text-white" /> <span className="hidden sm:inline">Admin</span>
+                                <Shield size={14} className="text-on-primary" /> <span className="hidden sm:inline">Admin</span>
                             </button>
                         )}
                         <div className="relative" data-notif-panel>
@@ -1174,9 +1175,6 @@ Keep the health tip short, practical and encouraging.`;
                                 isLoading={isLoadingMenu}
                                 activeTimings={activeTimings}
                                 selectedDateStr={selectedDate}
-                                nutritionTips={nutritionTips}
-                                onAnalyze={handleNutritionAnalysis}
-                                aiLoading={aiLoading}
                                 theme={theme}
                                 specialMealSchedule={config?.specialMealSchedule}
                                 hostelGroups={config?.hostelGroups}
@@ -1384,39 +1382,34 @@ Keep the health tip short, practical and encouraging.`;
                                 <Camera className="text-primary" size={24} /> Add Food Proof
                             </h3>
                             <div className="space-y-4">
+                                <Select
+                                    label="Session"
+                                    value={complaintSession}
+                                    onChange={setComplaintSession}
+                                    options={MEAL_ORDER.map(m => ({ value: m, label: m }))}
+                                />
                                 <div>
-                                    <label className="text-xs font-bold text-zinc-500 uppercase tracking-widest mb-1 block">Session</label>
-                                    <select
-                                        value={complaintSession}
-                                        onChange={(e) => setComplaintSession(e.target.value)}
-                                        className="w-full border border-black/10 dark:border-white/10 rounded-xl p-3 bg-page focus:outline-none focus:ring-2 focus:ring-primary/50 text-on-surface font-medium appearance-none"
-                                    >
-                                        {MEAL_ORDER.map(m => <option key={m} value={m} className="bg-zinc-900">{m}</option>)}
-                                    </select>
-                                </div>
-                                <div>
-                                    <label className="text-xs font-bold text-zinc-500 uppercase tracking-widest mb-1 block">Date</label>
+                                    <label className="text-xs font-semibold text-on-surface-variant mb-1.5 block">Date</label>
                                     <input
                                         type="date"
                                         value={complaintDate}
                                         onChange={(e) => setComplaintDate(e.target.value)}
                                         max={new Date().toLocaleDateString('en-CA')}
-                                        className="w-full border border-black/10 dark:border-white/10 rounded-xl p-3 bg-page focus:outline-none focus:ring-2 focus:ring-primary/50 text-on-surface font-medium"
-                                        style={{ colorScheme: 'dark' }}
+                                        className="w-full border border-outline rounded-xl p-3 bg-surface-container-low focus:outline-none focus:ring-2 focus:ring-primary/30 text-on-surface font-medium"
                                     />
                                 </div>
                                 <div>
-                                    <label className="text-xs font-bold text-zinc-500 uppercase tracking-widest mb-1 block">Description</label>
+                                    <label className="text-xs font-semibold text-on-surface-variant mb-1.5 block">Description</label>
                                     <textarea
                                         value={complaintText}
                                         onChange={(e) => setComplaintText(e.target.value)}
                                         placeholder="Describe the issue with the food..."
                                         rows={3}
-                                        className="w-full border border-black/10 dark:border-white/10 rounded-xl p-3 bg-page focus:outline-none focus:ring-2 focus:ring-primary/50 text-on-surface placeholder-zinc-500 resize-none font-medium"
+                                        className="w-full border border-outline rounded-xl p-3 bg-surface-container-low focus:outline-none focus:ring-2 focus:ring-primary/30 text-on-surface placeholder:text-on-surface-variant/60 resize-none font-medium"
                                     />
                                 </div>
                                 <div>
-                                    <label className="text-xs font-bold text-zinc-500 uppercase tracking-widest mb-3 block">Photo / File Proof (Max 5)</label>
+                                    <label className="text-xs font-semibold text-on-surface-variant mb-2.5 block">Photo / File Proof (Max 5)</label>
 
                                     <div className="flex gap-3 mb-4">
                                         {/* Camera Capture */}
@@ -1429,9 +1422,9 @@ Keep the health tip short, practical and encouraging.`;
                                                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                                                 title="Take a photo"
                                             />
-                                            <div className="bg-primary/10 hover:bg-primary/20 border border-primary/30 rounded-2xl py-6 flex flex-col items-center justify-center transition-all group-hover:scale-[1.02]">
-                                                <Camera size={28} className="text-primary mb-2" />
-                                                <span className="text-[10px] font-black uppercase tracking-tighter text-primary">Snap Photo</span>
+                                            <div className="bg-primary/10 hover:bg-primary/15 border border-primary/30 rounded-2xl py-5 flex flex-col items-center justify-center transition-colors">
+                                                <Camera size={24} className="text-primary mb-1.5" />
+                                                <span className="text-xs font-semibold text-primary">Snap Photo</span>
                                             </div>
                                         </div>
 
@@ -1445,9 +1438,9 @@ Keep the health tip short, practical and encouraging.`;
                                                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                                                 title="Pick from gallery"
                                             />
-                                            <div className="bg-zinc-800/50 hover:bg-zinc-800 border border-white/5 rounded-2xl py-6 flex flex-col items-center justify-center transition-all group-hover:scale-[1.02]">
-                                                <ImageIcon size={28} className="text-zinc-400 mb-2" />
-                                                <span className="text-[10px] font-black uppercase tracking-tighter text-zinc-400">Add Files</span>
+                                            <div className="bg-surface-container hover:bg-surface-container-high border border-outline rounded-2xl py-5 flex flex-col items-center justify-center transition-colors">
+                                                <ImageIcon size={24} className="text-on-surface-variant mb-1.5" />
+                                                <span className="text-xs font-semibold text-on-surface-variant">Add Files</span>
                                             </div>
                                         </div>
                                     </div>
@@ -1696,8 +1689,8 @@ Keep the health tip short, practical and encouraging.`;
 
                         <Card>
                             <div className="flex items-center justify-center flex-col text-center mb-8">
-                                <div className="w-24 h-24 rounded-full p-1 border-2 border-primary/40 relative mb-4 shadow-sm bg-surface-container">
-                                    <img src={getAvatarUrl(activeAvatar)} alt="Avatar" className="w-full h-full object-cover rounded-full" />
+                                <div className="w-24 h-24 rounded-full p-1 border-2 border-outline relative mb-4 bg-surface-container">
+                                    <DefaultAvatar />
                                 </div>
                                 <div>
                                     <h3 className="text-3xl font-heading font-bold text-on-surface tracking-tight">{userData?.name}</h3>
@@ -1786,40 +1779,6 @@ Keep the health tip short, practical and encouraging.`;
                                         onSelectTheme={(themeId) => updateSettings?.({ theme: themeId, darkMode: themeId === 'dark' || themeId === 'apex' })}
                                     />
                                 </div>
-
-                                {/* Avatar Selection */}
-                                <div className="space-y-2 p-4 bg-surface-container-low border border-outline rounded-2xl flex flex-col items-center">
-                                    <label className="text-xs font-semibold text-on-surface-variant block mb-1">Profile Avatar</label>
-                                    <div className="flex gap-6 mt-2">
-                                        {[
-                                            { id: 'boy', label: 'Male' },
-                                            { id: 'girl', label: 'Female' }
-                                        ].map(opt => (
-                                            <button
-                                                key={opt.id}
-                                                type="button"
-                                                onClick={() => {
-                                                    updateSettings?.({ avatar: opt.id });
-                                                    if (user?.uid) {
-                                                        setDoc(doc(db, 'artifacts', appId, 'users', user.uid), {
-                                                            avatar: opt.id,
-                                                            updatedAt: new Date().toISOString()
-                                                        }, { merge: true }).catch(() => {});
-                                                    }
-                                                }}
-                                                className={`flex flex-col items-center gap-1 transition-opacity ${activeAvatar === opt.id ? 'opacity-100' : 'opacity-60 hover:opacity-90'}`}
-                                            >
-                                                <span className={`w-16 h-16 rounded-full overflow-hidden border-2 transition-all ${activeAvatar === opt.id ? 'border-primary ring-2 ring-primary/30 scale-105' : 'border-outline'}`}>
-                                                    <img src={getAvatarUrl(opt.id)} alt={`${opt.label} Avatar`} className="w-full h-full object-cover bg-surface-container" />
-                                                </span>
-                                                <span className={`text-xs font-semibold ${activeAvatar === opt.id ? 'text-primary' : 'text-on-surface-variant'}`}>
-                                                    {opt.label}
-                                                </span>
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-
 
                                 {/* Font Scale Slider Redesign */}
                                 <div className="space-y-4 p-5 bg-surface-container border border-outline/20 rounded-2xl shadow-sm">
@@ -1929,18 +1888,16 @@ Keep the health tip short, practical and encouraging.`;
                                         </span>
                                     </span>
                                     <div className="flex items-center gap-2">
-                                        {systemNotifPermission === 'granted' && (
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    showLocalNotification("🍽️ MessMeal Test Alert", "Notifications are active and working on your device!");
-                                                    toast.success("Test alert fired!");
-                                                }}
-                                                className="text-xs font-bold px-3 py-1.5 bg-primary/10 text-primary border border-primary/20 rounded-xl hover:bg-primary/20 transition-colors"
-                                            >
-                                                Test Alert
-                                            </button>
-                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                showLocalNotification("🍽️ MessMeal Test Alert", "Sound and alerts are active on your device!");
+                                                toast.success("Test alert fired!");
+                                            }}
+                                            className="text-xs font-bold px-3 py-1.5 bg-primary/10 text-primary border border-primary/20 rounded-xl hover:bg-primary/20 transition-colors"
+                                        >
+                                            Test Alert
+                                        </button>
                                         {systemNotifPermission === 'default' && (
                                             <button
                                                 type="button"
@@ -1956,7 +1913,7 @@ Keep the health tip short, practical and encouraging.`;
                                                         }
                                                     }
                                                 }}
-                                                className="text-xs font-bold px-3 py-1.5 bg-primary text-white rounded-xl hover:brightness-90 transition-colors shadow-sm"
+                                                className="text-xs font-bold px-3 py-1.5 bg-primary text-on-primary rounded-xl hover:brightness-90 transition-colors shadow-sm"
                                             >
                                                 Allow
                                             </button>

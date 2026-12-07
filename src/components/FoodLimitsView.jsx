@@ -28,10 +28,10 @@ export const FoodLimitsView = ({ foodLimits, theme = 'orange' }) => {
 
             <div className="bg-surface rounded-2xl border border-outline/20 overflow-hidden shadow-card transition-all duration-300">
                 <div className="p-4 sm:p-6 bg-primary flex justify-between items-center gap-3">
-                    <h3 className="text-base sm:text-lg font-bold text-white uppercase tracking-wide flex items-center gap-2 flex-shrink-0">
+                    <h3 className="text-base sm:text-lg font-bold text-on-primary uppercase tracking-wide flex items-center gap-2 flex-shrink-0">
                         <Utensils size={20} /> <span className="inline">Official Guidelines</span>
                     </h3>
-                    <div className="text-[10px] font-bold px-2.5 py-1 rounded-lg tracking-wider uppercase bg-white/20 text-white flex-shrink-0">
+                    <div className="text-[10px] font-bold px-2.5 py-1 rounded-lg tracking-wider uppercase bg-black/15 text-on-primary flex-shrink-0">
                         Standard
                     </div>
                 </div>

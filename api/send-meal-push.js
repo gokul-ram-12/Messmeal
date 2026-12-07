@@ -17,10 +17,13 @@ if (!admin.apps.length) {
 }
 
 export default async function handler(req, res) {
-  // Optional security token check
+  // Fail-closed security token check
   const authHeader = req.headers.authorization;
   const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+  if (!cronSecret) {
+    return res.status(500).json({ error: 'Server misconfigured: CRON_SECRET is not set.' });
+  }
+  if (authHeader !== `Bearer ${cronSecret}`) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://messmeal4students.vercel.app/sitemap.xml

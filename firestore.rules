@@ -7,14 +7,22 @@ service cloud.firestore {
       return userDoc != null ? userDoc.data.role : null;
     }
 
+    function isSuperAdminOnly(appId) {
+      return userRole(appId) == 'super_admin';
+    }
+
+    function isSuperOrFullAdmin(appId) {
+      return userRole(appId) in ['super_admin', 'admin'];
+    }
+
     function isAdmin(appId) {
       return userRole(appId) in ['super_admin', 'admin', 'mini_admin'];
     }
 
     function canEditHostel(appId) {
       let currentUser = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
-      return currentUser == null || 
-             currentUser.data.get('role', null) == 'super_admin' || 
+      return currentUser == null ||
+             currentUser.data.get('role', null) == 'super_admin' ||
              currentUser.data.get('hostelLockedAt', null) == null;
     }
 
@@ -42,29 +50,90 @@ service cloud.firestore {
       return userDoc != null && userDoc.data.get('committeeRole', null) != null && userDoc.data.get('approved', false) == true;
     }
 
+    function isVerifiedAuth() {
+      return request.auth != null &&
+        request.auth.token.email != null &&
+        request.auth.token.email_verified == true;
+    }
+
     function isStudentEmail() {
-      return request.auth.token.email.matches('.*@vitapstudent\\.ac\\.in$');
+      return isVerifiedAuth() &&
+        request.auth.token.email.lower().matches('.*@vitapstudent\\.ac\\.in$');
     }
 
     function isFacultyEmail() {
-      return request.auth.token.email.matches('.*@vitap\\.ac\\.in$') ||
-        request.auth.token.email.matches('.*@vit\\.ac\\.in$');
+      return isVerifiedAuth() && (
+        request.auth.token.email.lower().matches('.*@vitap\\.ac\\.in$') ||
+        request.auth.token.email.lower().matches('.*@vit\\.ac\\.in$')
+      );
+    }
+
+    function isBootstrapSuperAdmin() {
+      return isVerifiedAuth() &&
+        request.auth.token.email.lower() in [
+          'messmeal.notifications@gmail.com',
+          'wardenmh.food@vitap.ac.in'
+        ];
+    }
+
+    function superAdminConfigMatches(appId, email) {
+      let cfg = getAfter(/databases/$(database)/documents/artifacts/$(appId)/config/superAdmins);
+      return email is string &&
+        cfg != null &&
+        cfg.data.emails is map &&
+        cfg.data.emails.keys().size() >= 1 &&
+        cfg.data.emails.keys().size() <= 3 &&
+        email.lower() in cfg.data.emails.keys();
     }
 
     match /artifacts/{appId}/users/{userId} {
-      allow read: if request.auth != null;
+      // Users can only read their own document; full admins can read all; mini_admins can read their assigned hostels
+      allow read: if request.auth != null && (
+        request.auth.uid == userId ||
+        isSuperOrFullAdmin(appId) ||
+        (isMiniAdmin(appId) && resource.data.hostel in miniAdminHostels(appId))
+      );
+
       allow write: if request.auth != null && (
-        isAdmin(appId) ||
+        (
+          isSuperAdminOnly(appId) &&
+          (
+            request.resource.data.get('role', null) != 'super_admin' ||
+            (resource != null && resource.data.get('role', null) == 'super_admin') ||
+            superAdminConfigMatches(appId, request.resource.data.get('email', null))
+          )
+        ) ||
+        (
+          isSuperOrFullAdmin(appId) &&
+          resource != null &&
+          resource.data.get('role', null) != 'super_admin' &&
+          request.resource.data.get('role', null) != 'super_admin'
+        ) ||
         (
           request.auth.uid == userId &&
           (
             (
               resource == null &&
+              isVerifiedAuth() &&
               request.resource.data.keys().hasOnly([
                 'email', 'name', 'role', 'approved', 'adminApproved', 'createdAt',
                 'hostel', 'messType', 'avatar', 'registrationId', 'studyingYear', 'updatedAt',
                 'fcmToken', 'fcmTokens', 'lastTokenSync'
-              ])
+              ]) &&
+              request.resource.data.email.lower() == request.auth.token.email.lower() &&
+              request.resource.data.approved == true &&
+              (
+                (
+                  isBootstrapSuperAdmin() &&
+                  request.resource.data.role == 'super_admin' &&
+                  request.resource.data.adminApproved in [true, false]
+                ) ||
+                (
+                  request.resource.data.adminApproved == false &&
+                  ((isStudentEmail() && request.resource.data.role == 'student') ||
+                   (isFacultyEmail() && request.resource.data.role == 'faculty'))
+                )
+              )
             ) ||
             (
               resource != null &&
@@ -86,8 +155,15 @@ service cloud.firestore {
                 (
                   resource.data.role == null &&
                   request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'approved']) &&
+                  request.resource.data.approved == true &&
                   ((isStudentEmail() && request.resource.data.role == 'student') ||
                    (isFacultyEmail() && request.resource.data.role == 'faculty'))
+                ) ||
+                (
+                  isBootstrapSuperAdmin() &&
+                  request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'approved']) &&
+                  request.resource.data.role == 'super_admin' &&
+                  request.resource.data.approved == true
                 )
               )
             )
@@ -95,6 +171,7 @@ service cloud.firestore {
         ) ||
         (
           isMiniAdmin(appId) &&
+          resource != null &&
           resource.data.hostel in miniAdminHostels(appId) &&
           resource.data.role == 'student' &&
           !request.resource.data.diff(resource.data).affectedKeys().hasAny([
@@ -106,94 +183,140 @@ service cloud.firestore {
       );
 
       match /fcmTokens/{tokenId} {
-        allow read, write: if request.auth != null && (request.auth.uid == userId || isAdmin(appId));
+        allow read, write: if request.auth != null && (request.auth.uid == userId || isSuperOrFullAdmin(appId));
       }
     }
 
     match /artifacts/{appId}/public/data/menus/{docId} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && isAdmin(appId);
+      allow write: if request.auth != null && isSuperOrFullAdmin(appId);
     }
 
     match /artifacts/{appId}/public/data/mess_closures/{docId} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && isAdmin(appId);
+      allow write: if request.auth != null && isSuperOrFullAdmin(appId);
     }
 
     match /artifacts/{appId}/public/data/ratings/{docId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update, delete: if request.auth != null
-        && (isAdmin(appId) ||
-          miniAdminAllowed(appId,
-            resource.data.hostel));
+      allow read: if request.auth != null && (
+        resource.data.studentId == request.auth.uid ||
+        isAdmin(appId)
+      );
+      allow create: if request.auth != null &&
+        request.resource.data.studentId == request.auth.uid &&
+        request.resource.data.rating is number &&
+        request.resource.data.rating >= 1 &&
+        request.resource.data.rating <= 5;
+      allow update, delete: if request.auth != null && (
+        isSuperOrFullAdmin(appId) ||
+        miniAdminAllowed(appId, resource.data.hostel)
+      );
     }
 
     match /artifacts/{appId}/public/data/proofs/{docId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update, delete: if request.auth != null
-        && (isAdmin(appId) ||
-          miniAdminAllowed(appId,
-            resource.data.hostel));
+      allow read: if request.auth != null && (
+        resource.data.studentId == request.auth.uid ||
+        isAdmin(appId)
+      );
+      allow create: if request.auth != null &&
+        request.resource.data.studentId == request.auth.uid &&
+        request.resource.data.status == 'Pending';
+      allow update, delete: if request.auth != null && (
+        isSuperOrFullAdmin(appId) ||
+        miniAdminAllowed(appId, resource.data.hostel)
+      );
     }
 
     match /artifacts/{appId}/public/data/notices/{docId} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && (isAdmin(appId) || isMiniAdmin(appId));
+      allow create: if request.auth != null && (
+        isSuperOrFullAdmin(appId) ||
+        (
+          isMiniAdmin(appId) &&
+          request.resource.data.targetHostels is list &&
+          request.resource.data.targetHostels.size() > 0 &&
+          !('ALL' in request.resource.data.targetHostels) &&
+          request.resource.data.targetHostels.hasOnly(miniAdminHostels(appId))
+        )
+      );
+      allow update: if request.auth != null && (
+        isSuperOrFullAdmin(appId) ||
+        (
+          isMiniAdmin(appId) &&
+          resource.data.targetHostels is list &&
+          resource.data.targetHostels.size() > 0 &&
+          !('ALL' in resource.data.targetHostels) &&
+          resource.data.targetHostels.hasOnly(miniAdminHostels(appId)) &&
+          request.resource.data.targetHostels is list &&
+          request.resource.data.targetHostels.size() > 0 &&
+          !('ALL' in request.resource.data.targetHostels) &&
+          request.resource.data.targetHostels.hasOnly(miniAdminHostels(appId))
+        )
+      );
+      allow delete: if request.auth != null && (
+        isSuperOrFullAdmin(appId) ||
+        (
+          isMiniAdmin(appId) &&
+          resource.data.targetHostels is list &&
+          resource.data.targetHostels.size() > 0 &&
+          !('ALL' in resource.data.targetHostels) &&
+          resource.data.targetHostels.hasOnly(miniAdminHostels(appId))
+        )
+      );
     }
 
     match /artifacts/{appId}/public/data/feedback_reports/{docId} {
+      allow read: if request.auth != null && (
+        resource.data.studentId == request.auth.uid ||
+        isAdmin(appId)
+      );
+      allow create: if request.auth != null &&
+        request.resource.data.studentId == request.auth.uid &&
+        request.resource.data.status in ['pending', 'Pending'];
+      allow update, delete: if request.auth != null && (
+        isSuperOrFullAdmin(appId) ||
+        miniAdminAllowed(appId, resource.data.hostel)
+      );
+    }
+
+    match /artifacts/{appId}/config/superAdmins {
       allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update, delete: if request.auth != null
-        && (isAdmin(appId) ||
-          miniAdminAllowed(appId,
-            resource.data.hostel));
+      allow write: if request.auth != null &&
+        isSuperAdminOnly(appId) &&
+        request.resource.data.emails is map &&
+        request.resource.data.emails.keys().size() >= 1 &&
+        request.resource.data.emails.keys().size() <= 3;
     }
 
     match /artifacts/{appId}/config/{docId} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && isAdmin(appId);
+      allow write: if request.auth != null && docId != 'superAdmins' && isSuperOrFullAdmin(appId);
     }
 
     match /artifacts/{appId}/mail_queue/{docId} {
-      allow read, write: if request.auth != null
-        && isAdmin(appId);
+      allow read, write: if request.auth != null && isSuperOrFullAdmin(appId);
     }
 
     match /artifacts/{appId}/public/data/checklists/{docId} {
-      allow read: if request.auth != null
-        && (isAdmin(appId) || hasCommitteeRole(appId));
+      allow read: if request.auth != null && (isAdmin(appId) || hasCommitteeRole(appId));
 
-      // Allow committee members to create checklist docs used by autosave.
-      allow create: if request.auth != null
-        && (isAdmin(appId) || isCommitteeApproved(appId));
+      allow create: if request.auth != null && (isAdmin(appId) || isCommitteeApproved(appId));
 
-      // Committee members can update checklist items (status, remarks, etc.)
-      // but cannot modify sensitive identity fields.
-      allow update: if request.auth != null
-        && (isAdmin(appId)
-          || (hasCommitteeRole(appId)
-            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['hostel', 'role', 'committeeRole'])));
+      allow update: if request.auth != null && (
+        isAdmin(appId) ||
+        (hasCommitteeRole(appId) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['hostel', 'role', 'committeeRole']))
+      );
 
-      allow delete: if request.auth != null && isAdmin(appId);
+      allow delete: if request.auth != null && isSuperOrFullAdmin(appId);
     }
 
     match /artifacts/{appId}/public/data/checklist_reports/{docId} {
-      allow read, write: if request.auth != null
-        && (isAdmin(appId) || isMiniAdmin(appId));
+      allow read, write: if request.auth != null && isAdmin(appId);
     }
 
-    // Audit logs for tracking role changes and sensitive actions
     match /artifacts/{appId}/audit_logs/{logId} {
-      allow read: if request.auth != null && isAdmin(appId);
-      allow write: if request.auth != null && isAdmin(appId);
-      allow create: if request.auth != null && isAdmin(appId);
+      allow read, write, create: if request.auth != null && isSuperOrFullAdmin(appId);
     }
   }
 }

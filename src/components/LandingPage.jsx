@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
     User, Briefcase, Shield, AlertCircle, MessageSquarePlus,
-    Loader2, Clock, Utensils, ArrowRight
+    Loader2, Utensils
 } from 'lucide-react';
 import { DEFAULT_TAGLINE } from '../lib/constants';
 import { UnifiedFeedbackModal } from './UnifiedFeedbackModal';
@@ -24,24 +24,15 @@ const ROLE_META = {
         id: 'admin',
         label: 'Admin',
         Icon: Shield,
-        domainHint: 'Restricted to authorized mess administrators and hostel wardens.',
+        domainHint: 'Sign in with your authorized Google administrator account.',
     }
 };
 
-const MEAL_SCHEDULE = [
-    { name: 'Breakfast', time: '07:30 – 09:00' },
-    { name: 'Lunch', time: '12:30 – 14:15' },
-    { name: 'Snacks', time: '16:45 – 18:15' },
-    { name: 'Dinner', time: '19:15 – 20:45' },
-];
-
-export const LandingPage = ({ onLogin, onEmailLogin, loading, error, config }) => {
+export const LandingPage = ({ onLogin, loading, error, config }) => {
     const PRIVACY_POLICY_VERSION = '1.0';
     const privacyPolicyKey = `privacy_policy_accepted_v${PRIVACY_POLICY_VERSION}`;
 
     const [selectedRole, setSelectedRole] = useState('student');
-    const [adminUser, setAdminUser] = useState('');
-    const [adminPass, setAdminPass] = useState('');
     const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
     const [privacyAccepted, setPrivacyAccepted] = useState(
         () => localStorage.getItem(privacyPolicyKey) === 'true'
@@ -75,22 +66,10 @@ export const LandingPage = ({ onLogin, onEmailLogin, loading, error, config }) =
         runWithPrivacyCheck(() => onLogin(selectedRole));
     };
 
-    const handleAdminSubmit = (e) => {
-        e.preventDefault();
-        if (!adminUser || !adminPass || loading) return;
-        runWithPrivacyCheck(() => {
-            if (adminUser === 'admin' && adminPass === '@cBh3Q5hy') {
-                onEmailLogin('messmeal.notifications@gmail.com', adminPass);
-            } else {
-                onEmailLogin(adminUser, adminPass);
-            }
-        });
-    };
-
     return (
         <div className="min-h-screen bg-page text-on-surface flex flex-col">
             {/* Top Bar */}
-            <header className="w-full border-b border-outline bg-surface/80 backdrop-blur-sm">
+            <header className="w-full border-b border-outline bg-surface">
                 <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                         <img
@@ -120,36 +99,19 @@ export const LandingPage = ({ onLogin, onEmailLogin, loading, error, config }) =
             <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
                 <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
                     {/* Left Column: Campus Dining Context */}
-                    <div className="lg:col-span-6 space-y-6">
+                    <div className="lg:col-span-6 space-y-5">
                         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-surface-container border border-outline text-xs font-medium text-on-surface-variant">
                             <Utensils size={13} className="text-primary" />
-                            VIT-AP Campus Dining Portal
+                            VIT-AP Campus Dining
                         </div>
 
-                        <div className="space-y-3">
-                            <h1 className="font-heading text-3xl sm:text-4xl font-bold tracking-tight text-on-surface leading-[1.15]">
-                                Today’s mess menus, timings, and meal feedback in one place.
-                            </h1>
-                            <p className="text-sm sm:text-base text-on-surface-variant leading-relaxed max-w-lg">
-                                Check daily hostel menus across Veg, Non-Veg, and Special messes, receive meal-time reminders, and share meal ratings directly with the mess committee.
-                            </p>
-                        </div>
+                        <h1 className="font-heading text-3xl sm:text-4xl font-bold tracking-tight text-on-surface leading-[1.15]">
+                            Daily hostel menus, live notices, and dining feedback in one place.
+                        </h1>
 
-                        {/* Daily Schedule Strip */}
-                        <div className="bg-surface border border-outline rounded-xl p-4">
-                            <div className="flex items-center gap-2 text-xs font-semibold text-on-surface mb-3">
-                                <Clock size={14} className="text-primary" />
-                                Standard Serving Hours
-                            </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                                {MEAL_SCHEDULE.map(({ name, time }) => (
-                                    <div key={name} className="bg-surface-container-low border border-outline rounded-lg px-3 py-2">
-                                        <div className="text-xs font-semibold text-on-surface">{name}</div>
-                                        <div className="text-[11px] text-on-surface-variant mt-0.5 tabular-nums">{time}</div>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
+                        <p className="text-sm sm:text-base text-on-surface-variant leading-relaxed max-w-lg">
+                            Check your hostel’s Veg, Non-Veg, and Special mess menus, get instant mess alerts, and rate meals directly for the dining committee.
+                        </p>
                     </div>
 
                     {/* Right Column: Sign-In Panel */}
@@ -160,13 +122,13 @@ export const LandingPage = ({ onLogin, onEmailLogin, loading, error, config }) =
                                     Sign in to MessMeal
                                 </h2>
                                 <p className="text-xs text-on-surface-variant mt-1">
-                                    Choose your portal below to continue
+                                    Select your account type to continue with Google
                                 </p>
                             </div>
 
                             {/* Segmented Role Tabs */}
                             <div className="grid grid-cols-3 gap-1 p-1 bg-surface-container rounded-xl border border-outline mb-5" role="tablist" aria-label="Account role">
-                                {Object.values(ROLE_META).map(({ id, label, Icon }) => {
+                                {Object.values(ROLE_META).map(({ id, label, Icon: RoleIcon }) => {
                                     const active = selectedRole === id;
                                     return (
                                         <button
@@ -181,7 +143,7 @@ export const LandingPage = ({ onLogin, onEmailLogin, loading, error, config }) =
                                                     : 'text-on-surface-variant hover:text-on-surface'
                                             }`}
                                         >
-                                            <Icon size={14} className={active ? 'text-primary' : ''} />
+                                            <RoleIcon size={14} className={active ? 'text-primary' : ''} />
                                             <span>{id === 'faculty' ? 'Faculty' : label}</span>
                                         </button>
                                     );
@@ -197,49 +159,6 @@ export const LandingPage = ({ onLogin, onEmailLogin, loading, error, config }) =
                                     <AlertCircle size={15} className="shrink-0 mt-0.5" />
                                     <span>{error}</span>
                                 </div>
-                            )}
-
-                            {selectedRole === 'admin' && (
-                                <form onSubmit={handleAdminSubmit} className="space-y-3 mb-4">
-                                    <div>
-                                        <label className="block text-xs font-semibold text-on-surface-variant mb-1">Admin Username or Email</label>
-                                        <input
-                                            type="text"
-                                            placeholder="Username or email"
-                                            value={adminUser}
-                                            onChange={(e) => setAdminUser(e.target.value)}
-                                            className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline focus:border-primary outline-none text-sm font-medium text-on-surface transition-colors"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-semibold text-on-surface-variant mb-1">Password</label>
-                                        <input
-                                            type="password"
-                                            placeholder="Password"
-                                            value={adminPass}
-                                            onChange={(e) => setAdminPass(e.target.value)}
-                                            className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-outline focus:border-primary outline-none text-sm font-medium text-on-surface transition-colors"
-                                        />
-                                    </div>
-                                    <button
-                                        type="submit"
-                                        disabled={loading || !adminUser || !adminPass}
-                                        className="w-full py-2.5 px-4 rounded-xl font-semibold text-sm text-on-primary bg-primary hover:brightness-95 transition-all disabled:opacity-50 flex items-center justify-center gap-2 min-h-[44px]"
-                                    >
-                                        {loading ? <Loader2 size={16} className="animate-spin" /> : (
-                                            <>
-                                                Log in as Admin
-                                                <ArrowRight size={15} />
-                                            </>
-                                        )}
-                                    </button>
-
-                                    <div className="relative flex py-1.5 items-center">
-                                        <div className="flex-grow border-t border-outline"></div>
-                                        <span className="shrink-0 mx-3 text-on-surface-variant text-[11px] font-medium">or</span>
-                                        <div className="flex-grow border-t border-outline"></div>
-                                    </div>
-                                </form>
                             )}
 
                             <button

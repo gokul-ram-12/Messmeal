@@ -11,9 +11,9 @@ export const SplashScreen = ({ onComplete }) => {
     const [progress, setProgress] = useState(0);
 
     useEffect(() => {
-        // Quick, non-blocking splash (approx 800ms) with fast progress line
+        // Snappy launch splash (~350ms) so initial render feels immediate
         if (shouldReduceMotion) {
-            const timer = setTimeout(onComplete, 300);
+            const timer = setTimeout(onComplete, 150);
             return () => clearTimeout(timer);
         }
 
@@ -21,12 +21,12 @@ export const SplashScreen = ({ onComplete }) => {
             setProgress((prev) => {
                 if (prev >= 100) {
                     clearInterval(interval);
-                    setTimeout(onComplete, 120);
+                    setTimeout(onComplete, 60);
                     return 100;
                 }
-                return prev + 15;
+                return prev + 25;
             });
-        }, 50);
+        }, 45);
 
         return () => clearInterval(interval);
     }, [onComplete, shouldReduceMotion]);

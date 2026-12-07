@@ -2,8 +2,9 @@ import React, { useState, useMemo } from 'react';
 import { toast } from 'react-hot-toast';
 import { Lock } from 'lucide-react';
 import { Button } from './ui/Button';
+import { DefaultAvatar } from './ui/DefaultAvatar';
 import { DEFAULT_HOSTELS, DEFAULT_MESS_TYPES } from '../lib/constants';
-import { extractStudentRegNo, isFacultyAccount, getAvatarUrl } from '../lib/utils';
+import { extractStudentRegNo, isFacultyAccount } from '../lib/utils';
 
 export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadOnly = false, onClose = null }) => {
     const defaultHostels = config?.hostels?.length > 0 ? config.hostels : DEFAULT_HOSTELS;
@@ -22,7 +23,6 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
     );
 
     const [name] = useState(userData?.name || user?.displayName || resolvedEmail.split('@')[0] || '');
-    const [avatar, setAvatar] = useState(userData?.avatar === 'girl' ? 'girl' : 'boy');
     const [hostel, setHostel] = useState(userData?.hostel || defaultHostels[0]);
     const [messType, setMessType] = useState(userData?.messType || defaultMessTypes[0]);
     const [loading, setLoading] = useState(false);
@@ -45,7 +45,6 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
                 name: name.trim().substring(0, 100),
                 hostel: String(hostel).trim().toUpperCase().substring(0, 50),
                 messType: String(messType).trim().toUpperCase().substring(0, 50),
-                avatar: avatar === 'girl' ? 'girl' : 'boy',
                 email: resolvedEmail,
                 updatedAt: new Date().toISOString()
             };
@@ -61,7 +60,6 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
             if (onClose) onClose();
         } catch (error) {
             console.error('Profile submission error:', error);
-            // Error toast handled by parent handler
         } finally {
             setLoading(false);
         }
@@ -96,34 +94,13 @@ export const ProfileSetupScreen = ({ user, userData, onComplete, config, isReadO
 
                 {step === 1 ? (
                     <div className="space-y-6">
-                        <div className="bg-surface-container-low rounded-xl p-4 border border-outline flex flex-col items-center gap-3">
-                            <span className="text-xs font-semibold text-on-surface-variant">Profile Avatar</span>
-                            <div className="flex gap-6">
-                                {[
-                                    { id: 'boy', label: 'Male' },
-                                    { id: 'girl', label: 'Female' }
-                                ].map((opt) => {
-                                    const selected = avatar === opt.id;
-                                    return (
-                                        <button
-                                            key={opt.id}
-                                            type="button"
-                                            onClick={() => !isReadOnly && setAvatar(opt.id)}
-                                            className={`flex flex-col items-center gap-1.5 transition-opacity ${isReadOnly ? 'cursor-default' : 'cursor-pointer'} ${selected ? 'opacity-100' : 'opacity-60 hover:opacity-90'}`}
-                                        >
-                                            <span className={`w-16 h-16 rounded-full overflow-hidden border-2 transition-all ${selected ? 'border-primary ring-2 ring-primary/30 scale-105' : 'border-outline'}`}>
-                                                <img
-                                                    src={getAvatarUrl(opt.id)}
-                                                    alt={`${opt.label} Avatar`}
-                                                    className="w-full h-full object-cover bg-surface-container"
-                                                />
-                                            </span>
-                                            <span className={`text-xs font-semibold ${selected ? 'text-primary' : 'text-on-surface-variant'}`}>
-                                                {opt.label}
-                                            </span>
-                                        </button>
-                                    );
-                                })}
+                        <div className="flex items-center gap-4 p-4 bg-surface-container-low rounded-xl border border-outline">
+                            <div className="w-14 h-14 shrink-0">
+                                <DefaultAvatar />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="font-semibold text-on-surface truncate">{name}</p>
+                                <p className="text-xs text-on-surface-variant truncate">{resolvedEmail}</p>
                             </div>
                         </div>
 

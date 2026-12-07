@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged, signInWithEmailAndPassword } from 'firebase/auth';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
+import { signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db, appId, getMissingFirebaseEnvVars, hasValidFirebaseConfig } from './lib/firebase';
 import { registerFCMToken } from './lib/notificationService';
@@ -10,13 +10,20 @@ import { Shield } from 'lucide-react';
 
 // Components
 import { LandingPage } from './components/LandingPage';
-import { ProfileSetupScreen } from './components/ProfileSetup';
-import { UserDashboard } from './components/UserDashboard';
-import { AdminDashboard } from './components/AdminDashboard';
 import { InstallAppModal } from './components/ui/InstallAppModal';
 import { LoadingScreen } from './components/ui/LoadingScreen';
 import { SplashScreen } from './components/ui/SplashScreen';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence } from 'framer-motion';
+
+const ProfileSetupScreen = lazy(() =>
+  import('./components/ProfileSetup').then((m) => ({ default: m.ProfileSetupScreen }))
+);
+const UserDashboard = lazy(() =>
+  import('./components/UserDashboard').then((m) => ({ default: m.UserDashboard }))
+);
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
 
 const getFriendlyAuthErrorMessage = (error) => {
   switch (error?.code) {
@@ -53,20 +60,30 @@ class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="p-10 text-red-500 bg-white min-h-screen flex items-center justify-center">
-          <div className="max-w-xl w-full rounded-2xl border border-red-100 bg-red-50 p-6 shadow-sm">
-            <h1 className="text-3xl font-bold">Application Error</h1>
-            <p className="mt-3 text-sm text-red-700">
-              Something went wrong while loading the app. Please refresh the page and try again.
+        <div className="p-6 bg-page text-on-surface min-h-screen flex items-center justify-center">
+          <div className="max-w-md w-full rounded-2xl border border-error/30 bg-surface p-6 shadow-sm">
+            <h1 className="text-xl font-heading font-bold text-on-surface">Something went wrong</h1>
+            <p className="mt-2 text-sm text-on-surface-variant leading-relaxed">
+              The page failed to load cleanly. Check your connection and retry or reload the app.
             </p>
-            <button
-              onClick={() => window.location.reload()}
-              className="mt-6 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700"
-            >
-              Reload App
-            </button>
-            <p className="mt-4 text-xs text-red-500">
-              Error reference: {this.state.error?.message || 'unknown'}
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false, error: null })}
+                className="flex-1 rounded-xl border border-outline bg-surface-container px-4 py-2.5 text-sm font-semibold text-on-surface hover:bg-surface-container-high"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="flex-1 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary hover:brightness-95"
+              >
+                Reload App
+              </button>
+            </div>
+            <p className="mt-4 text-xs text-error break-words">
+              {this.state.error?.message || 'Unknown error'}
             </p>
           </div>
         </div>
@@ -216,7 +233,7 @@ const App = () => {
             // If super_admin or mini_admin, initialize admin view only if no session preference exists yet
             const savedSessionMode = sessionStorage.getItem('messmeal_view_mode');
             if (!savedSessionMode) {
-              if (data.role === 'super_admin') {
+              if (data.role === 'super_admin' || data.role === 'admin') {
                 changeViewMode('admin');
               } else if (data.role === 'mini_admin' &&
                   data.approved === true &&
@@ -289,7 +306,7 @@ const App = () => {
     }
   }, [user?.uid, hasUserData]);
 
-  // Track user activity for real-time online status
+  // Track user activity immediately & periodically for real-time online status
   useEffect(() => {
     if (!user?.uid || !hasUserData) return;
 
@@ -297,52 +314,25 @@ const App = () => {
       try {
         await setDoc(doc(db, 'artifacts', appId, 'users', user.uid), {
           lastActive: new Date().toISOString(),
-          isOnline: true // Optional explicit flag
+          isOnline: true
         }, { merge: true });
       } catch (e) {
         console.error("Failed to update activity:", e);
       }
     };
 
-    const interval = setInterval(updateActivity, 3 * 60 * 1000); // Every 3 minutes
+    updateActivity();
+    const interval = setInterval(updateActivity, 2 * 60 * 1000); // Every 2 minutes
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') updateActivity();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [user?.uid, hasUserData]);
-
-  const loginWithEmail = async (email, password) => {
-    setAuthError(null);
-    setActionLoading(true);
-    try {
-      const result = await signInWithEmailAndPassword(auth, email, password);
-      setIsBlocked(false);
-
-      const userRef = doc(db, 'artifacts', appId, 'users', result.user.uid);
-      const userSnap = await getDoc(userRef);
-
-      if (!userSnap.exists()) {
-        await setDoc(userRef, {
-          email,
-          name: 'Admin',
-          role: 'super_admin',
-          approved: true,
-          adminApproved: true,
-          createdAt: new Date().toISOString()
-        });
-        toast.success('Admin account initialized.');
-      } else {
-        const existingData = userSnap.data();
-        if (existingData.role !== 'super_admin') {
-            await updateDoc(userRef, { role: 'super_admin', approved: true });
-        }
-      }
-      changeViewMode('admin');
-    } catch (error) {
-      console.error("Email login error:", error);
-      setAuthError("Invalid Admin credentials");
-      toast.error("Login failed. Check credentials.");
-      setActionLoading(false);
-    }
-  };
 
   const login = async (intendedRole) => {
     setAuthError(null);
@@ -484,34 +474,31 @@ const App = () => {
         }
 
         if (!existingData.role) {
-            const fixedRole = isStudentDomain ? 'student' :
+            const fixedRole = isSuperAdminEmail ? 'super_admin' :
+                              isStudentDomain ? 'student' :
                               isFacultyDomain ? 'faculty' : 'student';
             await updateDoc(userRef, {
                 role: fixedRole,
-                approved: true
+                approved: true,
+                ...(isSuperAdminEmail ? { adminApproved: true } : {})
             });
         }
 
-        // Force refresh super_admin role if email matches
-        if (isSuperAdminEmail && (existingData.role !== 'super_admin' || !existingData.approved)) {
-          await updateDoc(userRef, { role: 'super_admin', approved: true });
-          changeViewMode('admin');
-          toast.success('Super Admin access refreshed!');
-        } else if (existingData.role === 'revoked') {
-          // Handled in the render section
+        // Handle role-based redirect without overriding intentional demotions/transfers
+        if (existingData.role === 'revoked') {
           toast.error('Your access has been revoked. Contact the administrator.');
           changeViewMode('user');
         } else if (existingData.role === 'super_admin') {
           changeViewMode('admin');
           toast.success(`Welcome back, ${existingData.name || email.split('@')[0]}!`);
+        } else if (intendedRole === 'admin' && (existingData.role === 'admin' || (existingData.role === 'mini_admin' && existingData.adminApproved === true))) {
+          changeViewMode('admin');
+          toast.success(`Welcome back, ${existingData.name || email.split('@')[0]}!`);
         } else if (intendedRole === 'admin') {
-          // User tried to access admin but they're not super_admin and not approved mini_admin
           setAuthError('You do not have admin privileges. Defaulting to user view.');
           toast.error('Admin access denied. You have been logged in as a regular user.');
           changeViewMode('user');
         } else {
-          // All other users (students, faculty, mini_admin without approval) → user view
-          // They can switch to admin via button if they have proper admin role
           changeViewMode('user');
           toast.success(`Welcome back, ${existingData.name || email.split('@')[0]}!`);
         }
@@ -534,6 +521,15 @@ const App = () => {
   };
 
   const logout = async () => {
+    if (user?.uid) {
+      try {
+        await setDoc(doc(db, 'artifacts', appId, 'users', user.uid), {
+          isOnline: false
+        }, { merge: true });
+      } catch {
+        // ignore
+      }
+    }
     localStorage.removeItem('isLoggedIn');
     try {
       sessionStorage.removeItem('messmeal_view_mode');
@@ -559,7 +555,6 @@ const App = () => {
         email: resolvedEmail,
         hostel: String(profileData.hostel || '').trim().toUpperCase(),
         messType: String(profileData.messType || '').trim().toUpperCase(),
-        avatar: profileData.avatar === 'girl' ? 'girl' : 'boy',
         updatedAt: new Date().toISOString()
       };
 
@@ -597,7 +592,6 @@ const App = () => {
       }
 
       await setDoc(userRef, updatePayload, { merge: true });
-      updateSettings({ avatar: updatePayload.avatar });
       setUserData(prev => ({ ...(prev || {}), ...updatePayload }));
       toast.success("Profile saved!");
     } catch (error) {
@@ -619,10 +613,10 @@ const App = () => {
   }
 
   // Pre-calculate session variables
-  const superAdminEmail = config?.superAdminEmail || INITIAL_SUPER_ADMIN_EMAIL;
-  const isSuperAdminUser = userData?.role === 'super_admin' || (user?.email && user?.email.toLowerCase() === superAdminEmail.toLowerCase());
+  const isSuperAdminUser = userData?.role === 'super_admin';
   const canSwitchToAdmin =
       userData?.role === 'super_admin' ||
+      userData?.role === 'admin' ||
       (userData?.role === 'mini_admin' && userData?.approved === true && userData?.adminApproved === true);
 
   return (
@@ -641,11 +635,8 @@ const App = () => {
             }}
           />
         ) : (
-          <motion.div
+          <div
             key="main-content"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.6 }}
             className="h-full flex flex-col"
           >
             <Toaster position="top-center" reverseOrder={false} />
@@ -654,7 +645,6 @@ const App = () => {
             {!user ? (
               <LandingPage
                 onLogin={login}
-                onEmailLogin={loginWithEmail}
                 loading={actionLoading}
                 error={authError}
                 config={config}
@@ -662,77 +652,87 @@ const App = () => {
             ) : /* 2. Non-VIT email hard block */
             isBlocked ? (
               <div className="min-h-screen bg-page flex items-center justify-center p-4">
-                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="bg-surface-container p-8 rounded-[2rem] shadow-xl max-w-md w-full text-center border border-error/20">
-                  <div className="w-20 h-20 bg-error/10 rounded-full flex items-center justify-center mx-auto mb-6">
-                    <Shield className="text-error" size={40} />
+                <div className="bg-surface p-8 rounded-2xl shadow-sm max-w-md w-full text-center border border-error/30">
+                  <div className="w-16 h-16 bg-error/10 rounded-full flex items-center justify-center mx-auto mb-5">
+                    <Shield className="text-error" size={32} />
                   </div>
-                  <h2 className="text-2xl font-black text-on-surface mb-2 uppercase tracking-tight">Access Restricted</h2>
-                  <p className="text-on-surface-variant font-medium mb-8 leading-relaxed">
+                  <h2 className="text-xl font-heading font-bold text-on-surface mb-2">Access Restricted</h2>
+                  <p className="text-sm text-on-surface-variant mb-6 leading-relaxed">
                     Only VIT-AP institutional emails are allowed.<br />
                     Please use your @vitapstudent.ac.in or @vitap.ac.in email to sign in.
                   </p>
                   <button
                     onClick={async () => { await signOut(auth); setIsBlocked(false); }}
-                    className="w-full py-4 bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-black rounded-2xl transition-all uppercase tracking-widest text-sm"
+                    className="w-full py-3 bg-surface-container hover:bg-surface-container-high border border-outline text-on-surface font-semibold rounded-xl transition-colors text-sm"
                   >
                     Try Again
                   </button>
-                </motion.div>
+                </div>
               </div>
             ) : /* 3. Revoked user */
             userData?.role === 'revoked' ? (
               <div className="min-h-screen bg-page flex items-center justify-center p-4">
-                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="bg-surface-container p-8 rounded-[2rem] shadow-xl max-w-md w-full text-center border border-error/20">
-                  <div className="w-20 h-20 bg-error/10 rounded-full flex items-center justify-center mx-auto mb-6">
-                    <Shield className="text-error" size={40} />
+                <div className="bg-surface p-8 rounded-2xl shadow-sm max-w-md w-full text-center border border-error/30">
+                  <div className="w-16 h-16 bg-error/10 rounded-full flex items-center justify-center mx-auto mb-5">
+                    <Shield className="text-error" size={32} />
                   </div>
-                  <h2 className="text-2xl font-black text-on-surface mb-2 uppercase tracking-tight">Access Denied</h2>
-                  <p className="text-on-surface-variant font-medium mb-8 leading-relaxed">
+                  <h2 className="text-xl font-heading font-bold text-on-surface mb-2">Access Denied</h2>
+                  <p className="text-sm text-on-surface-variant mb-6 leading-relaxed">
                     Contact the mess admin. Your access has been restricted.
                   </p>
-                  <button onClick={logout} className="w-full py-4 bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-black rounded-2xl transition-all uppercase tracking-widest text-sm flex items-center justify-center gap-2">
+                  <button onClick={logout} className="w-full py-3 bg-surface-container hover:bg-surface-container-high border border-outline text-on-surface font-semibold rounded-xl transition-colors text-sm flex items-center justify-center gap-2">
                     Logout from {user.email}
                   </button>
-                </motion.div>
+                </div>
               </div>
             ) : /* 4. Profile setup needed */
             (!userData?.hostel || !userData?.messType) && userData?.role !== 'super_admin' ? (
-              <ProfileSetupScreen
-                user={user}
-                userData={userData}
-                onComplete={handleProfileComplete}
-                config={config}
-              />
-            ) : /* 5. Admin dashboard */
-            viewMode === 'admin' && (isSuperAdminUser || (userData?.role === 'mini_admin' && userData?.approved === true && userData?.adminApproved === true)) ? (
               <ErrorBoundary>
-                <AdminDashboard
-                  user={user}
-                  userData={userData}
-                  onLogout={logout}
-                  onSwitchToUser={() => changeViewMode('user')}
-                  config={config}
-                  onUpdateConfig={onUpdateConfig}
-                  settings={settings}
-                  updateSettings={updateSettings}
-                />
+                <Suspense fallback={<LoadingScreen />}>
+                  <ProfileSetupScreen
+                    user={user}
+                    userData={userData}
+                    onComplete={handleProfileComplete}
+                    config={config}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            ) : /* 5. Admin dashboard */
+            viewMode === 'admin' && (isSuperAdminUser || userData?.role === 'admin' || (userData?.role === 'mini_admin' && userData?.approved === true && userData?.adminApproved === true)) ? (
+              <ErrorBoundary>
+                <Suspense fallback={<LoadingScreen />}>
+                  <AdminDashboard
+                    user={user}
+                    userData={userData}
+                    onLogout={logout}
+                    onSwitchToUser={() => changeViewMode('user')}
+                    config={config}
+                    onUpdateConfig={onUpdateConfig}
+                    settings={settings}
+                    updateSettings={updateSettings}
+                  />
+                </Suspense>
               </ErrorBoundary>
             ) : /* 6. User dashboard (all approved users) */
             (
-              <UserDashboard
-                user={user}
-                userData={userData}
-                onLogout={logout}
-                onSwitchToAdmin={() => changeViewMode('admin')}
-                canSwitchToAdmin={canSwitchToAdmin}
-                config={config}
-                settings={settings}
-                updateSettings={updateSettings}
-                isPending={false}
-              />
+              <ErrorBoundary>
+                <Suspense fallback={<LoadingScreen />}>
+                  <UserDashboard
+                    user={user}
+                    userData={userData}
+                    onLogout={logout}
+                    onSwitchToAdmin={() => changeViewMode('admin')}
+                    canSwitchToAdmin={canSwitchToAdmin}
+                    config={config}
+                    settings={settings}
+                    updateSettings={updateSettings}
+                    isPending={false}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             )}
             <InstallAppModal />
-          </motion.div>
+          </div>
         )}
       </AnimatePresence>
     </div>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Utensils, Clock4, Sparkles, AlertCircle } from 'lucide-react';
+import { Utensils, Clock4, AlertCircle } from 'lucide-react';
 import { format } from 'date-fns';
 import { getMealStatus, format12H } from '../lib/utils';
 import { MEAL_ORDER, DEFAULT_MEAL_TIMINGS } from '../lib/constants';
@@ -9,9 +9,6 @@ export const MenuGrid = ({
     isLoading,
     activeTimings,
     selectedDateStr,
-    nutritionTips,
-    onAnalyze,
-    aiLoading,
     specialMealSchedule,
     hostelGroups,
     userHostel,
@@ -315,28 +312,6 @@ export const MenuGrid = ({
                                         {timing?.isOverride && <span className="ml-1.5 text-[9px] uppercase font-bold">(Custom Timing)</span>}
                                     </span>
                                 </div>
-
-                                {nutritionTips?.[meal] ? (
-                                    <div className="bg-primary/5 border border-primary/20 rounded-xl p-3 text-xs text-on-surface leading-relaxed break-words">
-                                        <div className="flex items-center gap-1.5 font-bold text-primary mb-1">
-                                            <Sparkles size={13} className="shrink-0" />
-                                            <span>Nutrition Summary</span>
-                                        </div>
-                                        <p className="text-on-surface-variant font-medium break-words">
-                                            {String(nutritionTips[meal])}
-                                        </p>
-                                    </div>
-                                ) : onAnalyze && displayMenu[meal.toLowerCase()] && status !== 'COMPLETED' && (
-                                    <button
-                                        type="button"
-                                        onClick={() => onAnalyze(meal, displayMenu[meal.toLowerCase()])}
-                                        disabled={aiLoading === meal}
-                                        className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold py-2.5 rounded-xl transition-all min-h-[44px] text-primary hover:bg-primary/10 active:bg-primary/20 disabled:opacity-50"
-                                    >
-                                        <Sparkles size={14} />
-                                        <span>{aiLoading === meal ? "Analyzing..." : "Analyze Nutrition"}</span>
-                                    </button>
-                                )}
                             </div>
                         </div>
                     );

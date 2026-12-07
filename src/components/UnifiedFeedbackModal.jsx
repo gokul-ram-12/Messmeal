@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Camera, CheckCircle2, X, Send } from 'lucide-react';
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
-import { db, appId } from '../lib/firebase';
+import { Select } from './ui/Select';
+import { auth, db, appId } from '../lib/firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { toast } from 'react-hot-toast';
 
@@ -39,9 +40,14 @@ export const UnifiedFeedbackModal = ({ isOpen, onClose, initialEmail = '', confi
 
     const submitFeedback = async () => {
         if (!description.trim() || !email.trim()) return;
+        if (!auth.currentUser) {
+            toast.error('Please sign in first to submit feedback.');
+            return;
+        }
         setSubmitting(true);
         try {
             await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'feedback_reports'), {
+                studentId: auth.currentUser.uid,
                 description,
                 email: email.trim(),
                 hostel: String(hostel).trim().toUpperCase(),
@@ -89,41 +95,33 @@ export const UnifiedFeedbackModal = ({ isOpen, onClose, initialEmail = '', confi
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label className="block text-xs font-bold text-mid uppercase tracking-widest mb-2">Hostel</label>
-                            <select
-                                value={hostel}
-                                onChange={(e) => setHostel(e.target.value)}
-                                className="w-full p-4 bg-black/20 dark:bg-black/40 border border-black/20 dark:border-white/10 rounded-xl outline-none focus:border-primary text-on-surface appearance-none"
-                            >
-                                {hostels.map(h => <option key={h} value={h} className="bg-surface-container">{h}</option>)}
-                            </select>
-                        </div>
-                        <div>
-                            <label className="block text-xs font-bold text-mid uppercase tracking-widest mb-2">Mess Type</label>
-                            <select
-                                value={messType}
-                                onChange={(e) => setMessType(e.target.value)}
-                                className="w-full p-4 bg-black/20 dark:bg-black/40 border border-black/20 dark:border-white/10 rounded-xl outline-none focus:border-primary text-on-surface appearance-none"
-                            >
-                                {messTypes.map(t => <option key={t} value={t} className="bg-surface-container">{t}</option>)}
-                            </select>
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className="block text-xs font-bold text-mid uppercase tracking-widest mb-2">Description</label>
-                        <textarea
-                            value={description}
-                            onChange={(e) => setDescription(e.target.value)}
-                            placeholder="Please describe the issue or feedback in detail..."
-                            className="w-full p-4 bg-black/20 dark:bg-black/40 border border-black/20 dark:border-white/10 rounded-xl h-32 outline-none resize-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-on-surface placeholder-mid shadow-inner"
+                        <Select
+                            label="Hostel"
+                            value={hostel}
+                            onChange={setHostel}
+                            options={hostels.map(h => ({ value: h, label: h }))}
+                        />
+                        <Select
+                            label="Mess Type"
+                            value={messType}
+                            onChange={setMessType}
+                            options={messTypes.map(t => ({ value: t, label: t }))}
                         />
                     </div>
 
                     <div>
-                        <label className="block text-xs font-bold text-mid uppercase tracking-widest mb-2">Screenshot (Optional)</label>
-                        <div className="border-2 border-dashed border-primary/40 hover:border-primary hover:shadow-glow text-on-surface rounded-2xl p-6 text-center transition-all bg-black/10 dark:bg-surface/5 hover:bg-black/20 dark:hover:bg-surface/10 backdrop-blur-sm">
+                        <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">Description</label>
+                        <textarea
+                            value={description}
+                            onChange={(e) => setDescription(e.target.value)}
+                            placeholder="Please describe the issue or feedback in detail..."
+                            className="w-full p-3.5 bg-surface-container-low border border-outline rounded-xl h-32 outline-none resize-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-on-surface placeholder:text-on-surface-variant/60"
+                        />
+                    </div>
+
+                    <div>
+                        <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">Screenshot (Optional)</label>
+                        <div className="border-2 border-dashed border-outline hover:border-primary text-on-surface rounded-2xl p-6 text-center transition-colors bg-surface-container-low hover:bg-surface-container">
                             <input type="file" accept="image/*" onChange={handleImageUpload} id="unified-proof-upload" className="hidden" />
                             <label htmlFor="unified-proof-upload" className="cursor-pointer block">
                                 {proofImage ? (

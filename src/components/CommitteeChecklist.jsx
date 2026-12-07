@@ -8,7 +8,7 @@ import { COMMITTEE_CHECKLISTS, COMMITTEE_ROLES } from
 import { CheckCircle2, XCircle, Clock, Save, Clock4,
     ClipboardList, AlertTriangle, MessageSquare, FileText, X, Download, ArrowLeft } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import * as XLSX from 'xlsx';
+import { exportMultiSheetExcel } from '../lib/exportUtils';
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 
@@ -565,7 +565,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
         setTimeout(() => setShowHistory(true), 100);
     };
 
-    const exportHistoryCSV = () => {
+    const exportHistoryCSV = async () => {
         if (historyData.length === 0) {
             toast.error('No data to export.');
             return;
@@ -648,29 +648,13 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             }
         });
 
-        const wb = XLSX.utils.book_new();
-
-        const ws1 = XLSX.utils.json_to_sheet(
-            attendanceRows
-        );
-        XLSX.utils.book_append_sheet(
-            wb, ws1, 'Attendance'
-        );
-
-        const ws2 = XLSX.utils.json_to_sheet(
-            remarksRows
-        );
-        XLSX.utils.book_append_sheet(
-            wb, ws2, 'Remarks'
-        );
+        const sheets = [
+            { name: 'Attendance', rows: attendanceRows },
+            { name: 'Remarks', rows: remarksRows }
+        ];
 
         if (sessionRows.length > 0) {
-            const ws3 = XLSX.utils.json_to_sheet(
-                sessionRows
-            );
-            XLSX.utils.book_append_sheet(
-                wb, ws3, 'Session Remarks'
-            );
+            sheets.push({ name: 'Session Remarks', rows: sessionRows });
         }
 
         const filename =
@@ -679,8 +663,13 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             `${historyDateFrom}_to_` +
             `${historyDateTo}.xlsx`;
 
-        XLSX.writeFile(wb, filename);
-        toast.success('Exported successfully!');
+        try {
+            await exportMultiSheetExcel(sheets, filename);
+            toast.success('Exported successfully!');
+        } catch (err) {
+            console.error('Checklist export failed:', err);
+            toast.error('Failed to export Excel file.');
+        }
     };
 
     if (!committeeRole || !checklist) {
@@ -1353,7 +1342,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                         text-xs font-black uppercase
                                         tracking-widest transition-all
                                         ${historyTab === 'attendance'
-                                            ? 'bg-primary text-white'
+                                            ? 'bg-primary text-on-primary'
                                             : 'bg-zinc-100 dark:bg-surface/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-surface/20'
                                         }`}
                                 >
@@ -1367,7 +1356,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                         text-xs font-black uppercase
                                         tracking-widest transition-all
                                         ${historyTab === 'remarks'
-                                            ? 'bg-primary text-white'
+                                            ? 'bg-primary text-on-primary'
                                             : 'bg-zinc-100 dark:bg-surface/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-surface/20'
                                         }`}
                                 >
@@ -1381,7 +1370,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                                         text-xs font-black uppercase
                                         tracking-widest transition-all
                                         ${historyTab === 'session'
-                                            ? 'bg-primary text-white'
+                                            ? 'bg-primary text-on-primary'
                                             : 'bg-zinc-100 dark:bg-surface/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-surface/20'
                                         }`}
                                 >

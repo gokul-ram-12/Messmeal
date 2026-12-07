@@ -1,20 +1,27 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { motion } from 'framer-motion';
 import { collection, query, onSnapshot, doc, getDoc, updateDoc, setDoc, deleteDoc, serverTimestamp, writeBatch, getDocs, where, orderBy, limit, addDoc } from 'firebase/firestore';
 import { db, appId } from '../lib/firebase';
 import { sendAdminNotificationEmail } from '../lib/mailer';
 import { LayoutDashboard, Users, Utensils, Megaphone, FileSpreadsheet, Settings, LogOut, Search, Check, X, Bell, Crown, Save, Calendar, BarChart3, ChevronRight, ArrowLeft, Menu as MenuIcon, AlertTriangle, Star, ImageIcon, Eye, Download, Shield, User, Clock4, PlusCircle, Trash2, RefreshCw, Globe, MessageSquare, CheckCircle2, Sparkles, ShieldAlert, ShieldCheck, FileText, Menu, Bug, ClipboardList, XCircle, Trophy, QrCode } from 'lucide-react';
-import QRCode from 'qrcode';
 import {
     LineChart, Line, BarChart, Bar,
     XAxis, YAxis, CartesianGrid, Tooltip,
     ResponsiveContainer, Legend
 } from 'recharts';
-import * as XLSX from 'xlsx';
-import JSZip from 'jszip';
 import { toast } from 'react-hot-toast';
 import { parseMenuXLSX, uploadMenuBatch } from '../lib/menuUtils';
-import { getAvatarUrl } from '../lib/utils';
+import { extractStudentRegNo } from '../lib/utils';
+import {
+    formatExcelDate,
+    buildMultiSheetXlsxBuffer,
+    rowsToCsvString,
+    exportUsersExcel,
+    exportRatingsExcel as exportRatingsToSheet,
+    exportReportsExcel as exportReportsToSheet,
+    exportProofsExcel as exportProofsToSheet,
+    exportChecklistRowsExcel,
+    exportChecklistHistoryExcel as exportChecklistHistoryToSheet
+} from '../lib/exportUtils';
 
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
@@ -22,6 +29,7 @@ import { Badge } from './ui/Badge';
 import { Select } from './ui/Select';
 import { ThemeSelector } from './ui/ThemeSelector';
 import { OfflineIndicator } from './ui/OfflineIndicator';
+import { DefaultAvatar } from './ui/DefaultAvatar';
 import { ConfirmModal } from './ui/ConfirmModal';
 import { ProfileSetupScreen } from './ProfileSetup';
 import { BouncingLogoScreen } from './ui/LoadingScreen';
@@ -30,19 +38,7 @@ import { SuccessModal } from './ui/SuccessModal';
 import { SpecialMealScheduleManager } from './admin/SpecialMealScheduleManager';
 import { DEFAULT_HOSTELS, DEFAULT_MESS_TYPES, MEAL_ORDER, INITIAL_SUPER_ADMIN_EMAIL, SUPER_ADMIN_EMAILS, DEFAULT_TAGLINE, DEFAULT_MEAL_TIMINGS, ALLOWED_DOMAINS, WHITELISTED_EMAILS, COMMITTEE_ROLES, COMMITTEE_CHECKLISTS } from '../lib/constants';
 
-// Utility for CSV to Menu conversion
-const excelDateToJSDate = (serial) => {
-    const utc_days = Math.floor(serial - 25569);
-    const utc_value = utc_days * 86400;
-    return new Date(utc_value * 1000);
-};
-
-const exportToExcel = (data, filename) => {
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
-    XLSX.writeFile(wb, `${filename}.xlsx`);
-};
+const MAX_SUPER_ADMINS = 3;
 
 const getGreeting = () => {
     const hour = new Date().getHours();
@@ -107,6 +103,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
     const [maintenanceProgress, setMaintenanceProgress] = useState(null);
     const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
     const [currentTime, setCurrentTime] = useState(new Date());
+    const [presenceTick, setPresenceTick] = useState(() => Date.now());
     const [submitting, setSubmitting] = useState(false);
     const [closureStartDate, setClosureStartDate] = useState(new Date().toLocaleDateString('en-CA'));
     const [closureEndDate, setClosureEndDate] = useState('');
@@ -412,7 +409,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
     const [newMessGroupName, setNewMessGroupName] = useState('');
     const [newMessGroupTypes, setNewMessGroupTypes] = useState([]);
     const [newTagline, setNewTagline] = useState(config?.tagline || '');
-    const [newApiKey, setNewApiKey] = useState(config?.geminiApiKey || '');
+    const [newSuperAdminEmail, setNewSuperAdminEmail] = useState('');
     const [newOwnerEmail, setNewOwnerEmail] = useState('');
 
     // Hostel/Group target selections for Instructions and Timings
@@ -544,20 +541,41 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
     };
 
     const isSuperAdmin = userData?.role === 'super_admin' ||
-        SUPER_ADMIN_EMAILS.map(e => e.toLowerCase()).includes(user?.email?.toLowerCase()) ||
-        user?.email === config?.superAdminEmail;
+        (!userData?.role && SUPER_ADMIN_EMAILS.map(e => e.toLowerCase()).includes(user?.email?.toLowerCase()));
 
-    // Live Clock Effect
+    const superAdminsList = useMemo(
+        () => usersList.filter(u => u.role === 'super_admin'),
+        [usersList]
+    );
+
+    const userByIdMap = useMemo(() => {
+        const map = new Map();
+        usersList.forEach(u => {
+            if (u.id) map.set(u.id, u);
+        });
+        return map;
+    }, [usersList]);
+
+    // Live Clock & Presence Refresh Effect
     useEffect(() => {
         const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-        return () => clearInterval(timer);
+        const presenceTimer = setInterval(() => setPresenceTick(Date.now()), 30 * 1000);
+        return () => {
+            clearInterval(timer);
+            clearInterval(presenceTimer);
+        };
     }, []);
 
     const fetchAllUsers = async () => {
+        if (isMiniAdmin && assignedHostels.length === 0) {
+            setUsersList([]);
+            setIsLoadingUsers(false);
+            return;
+        }
         setIsLoadingUsers(true);
         try {
             const constraints = [];
-            if (isMiniAdmin) {
+            if (isMiniAdmin && assignedHostels.length > 0) {
                 constraints.push(where('hostel', 'in', assignedHostels));
             }
             const q = constraints.length > 0
@@ -570,18 +588,40 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             setUsersList(list);
             setUsersCurrentPage(1);
         } catch (e) {
-            console.error(
-                'Failed to fetch users:', e
-            );
+            console.error('Failed to fetch users:', e);
             toast.error('Failed to load users.');
         }
         setIsLoadingUsers(false);
     };
 
+    // Real-time user listener so Online Now & Registered Students stay live on Dashboard and Users tab
     useEffect(() => {
-        if (activeTab !== 'users') return;
-        fetchAllUsers();
-    }, [activeTab]);
+        if (!user?.uid) return;
+        if (isMiniAdmin && assignedHostels.length === 0) {
+            setUsersList([]);
+            setIsLoadingUsers(false);
+            return;
+        }
+        setIsLoadingUsers(true);
+        const constraints = [];
+        if (isMiniAdmin && assignedHostels.length > 0) {
+            constraints.push(where('hostel', 'in', assignedHostels));
+        }
+        const q = constraints.length > 0
+            ? query(collection(db, 'artifacts', appId, 'users'), ...constraints)
+            : collection(db, 'artifacts', appId, 'users');
+
+        const unsub = onSnapshot(q, (snap) => {
+            const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            setUsersList(list);
+            setIsLoadingUsers(false);
+        }, (err) => {
+            console.error('Users real-time listener error:', err);
+            setIsLoadingUsers(false);
+        });
+
+        return () => unsub();
+    }, [user?.uid, isMiniAdmin, assignedHostelsKey]);
 
     useEffect(() => {
         setUsersCurrentPage(1);
@@ -972,18 +1012,28 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         }
     };
 
-    const approveUser = async (userId, userData) => {
+    const approveUser = async (userId, targetUserData) => {
         try {
-            const updateData = { approved: true };
-            if (userData?.role === 'revoked') {
-                updateData.role = userData.previousRole ||
-                    (userData.email.includes('faculty') ?
-                        'faculty' : 'student');
+            const email = String(targetUserData?.email || '').trim().toLowerCase();
+            const restoredRole = targetUserData?.previousRole && targetUserData.previousRole !== 'revoked'
+                ? targetUserData.previousRole
+                : (email.endsWith('@vitap.ac.in') || email.endsWith('@vit.ac.in') ? 'faculty' : 'student');
+            const updateData = {
+                approved: true,
+                updatedAt: serverTimestamp()
+            };
+            if (targetUserData?.role === 'revoked') {
+                updateData.role = restoredRole;
             }
             await updateDoc(
                 doc(db, 'artifacts', appId, 'users', userId),
                 updateData
             );
+            await createAuditLog('USER_ACCESS_RESTORED', userId, targetUserData, {
+                previousRole: targetUserData?.role,
+                newRole: updateData.role || targetUserData?.role,
+                approved: true
+            });
             setSuccessModal({
                 isOpen: true,
                 title: "User Approved!",
@@ -995,7 +1045,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         }
     };
 
-    const exportChecklistExcel = () => {
+    const exportChecklistExcel = async () => {
         const filtered = checklistData.filter(c => {
             const matchDate = c.date === checklistDateFilter
                 || c.month === checklistDateFilter.slice(0, 7);
@@ -1008,65 +1058,17 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             return matchDate && matchCommittee && matchHostel;
         });
 
-        const rows = [];
-        filtered.forEach(checklist => {
-            const items = checklist.items || {};
-            const mealsForRole = getChecklistMealsByRole(checklist.committeeRole);
-            Object.entries(items).forEach(([itemId, meals]) => {
-                if (typeof meals === 'object' &&
-                    meals.Breakfast !== undefined) {
-                    mealsForRole.forEach(
-                        meal => {
-                            const entry = meals[meal] || {};
-                            rows.push({
-                                Date: checklist.date ||
-                                    checklist.month || '',
-                                Hostel: checklist.hostel || '',
-                                Committee:
-                                    COMMITTEE_ROLES[
-                                    checklist.committeeRole
-                                    ] || checklist.committeeRole,
-                                Item: itemId,
-                                Meal: meal,
-                                Status: entry.status || '',
-                                Remarks: entry.remarks || '',
-                                SubmittedBy:
-                                    checklist.submittedBy || '',
-                                Submitted: checklist.submitted
-                                    ? 'Yes' : 'No'
-                            });
-                        }
-                    );
-                } else {
-                    const entry = meals || {};
-                    rows.push({
-                        Date: checklist.date ||
-                            checklist.month || '',
-                        Hostel: checklist.hostel || '',
-                        Committee:
-                            COMMITTEE_ROLES[
-                            checklist.committeeRole
-                            ] || checklist.committeeRole,
-                        Item: itemId,
-                        Meal: 'Monthly',
-                        Status: entry.status || '',
-                        Remarks: entry.remarks || '',
-                        SubmittedBy:
-                            checklist.submittedBy || '',
-                        Submitted: checklist.submitted
-                            ? 'Yes' : 'No'
-                    });
-                }
-            });
-        });
-
-        if (rows.length === 0) {
-            toast.error('No checklist data to export.');
-            return;
+        try {
+            const count = await exportChecklistRowsExcel(filtered, checklistDateFilter, userByIdMap);
+            if (count === 0) {
+                toast.error('No checklist data to export.');
+                return;
+            }
+            toast.success('Checklist exported!');
+        } catch (err) {
+            console.error('Checklist export error:', err);
+            toast.error('Failed to export checklist.');
         }
-        exportToExcel(rows,
-            `Checklists_${checklistDateFilter}`);
-        toast.success('Checklist exported!');
     };
 
     const openChecklistHistory = (checklist) => {
@@ -1076,84 +1078,15 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         setShowChecklistHistory(true);
     };
 
-    const exportChecklistHistoryExcel = (checklist) => {
+    const exportChecklistHistoryExcel = async (checklist) => {
         if (!checklist) return;
-
-        const items = checklist.items || {};
-        const mealsForRole = getChecklistMealsByRole(checklist.committeeRole);
-        const isDailyChecklist = Object.values(items).some(item =>
-            item && typeof item === 'object' && mealsForRole.some(meal => item[meal] !== undefined)
-        );
-
-        const baseMeta = {
-            Date: checklist.date || checklist.month || '',
-            Hostel: checklist.hostel || '',
-            Committee: COMMITTEE_ROLES[checklist.committeeRole] || checklist.committeeRole || '',
-            SubmittedBy: checklist.submittedBy || '',
-            Submitted: checklist.submitted ? 'Yes' : 'No'
-        };
-
-        const attendanceRows = [];
-        const remarksRows = [];
-        const sessionRows = [];
-
-        Object.entries(items).forEach(([itemId, itemValue]) => {
-            if (isDailyChecklist) {
-                mealsForRole.forEach(meal => {
-                    const entry = itemValue?.[meal] || {};
-                    attendanceRows.push({
-                        ...baseMeta,
-                        'Item ID': itemId,
-                        'Item': itemId,
-                        'Meal': meal,
-                        'Status': entry.status || ''
-                    });
-                    remarksRows.push({
-                        ...baseMeta,
-                        'Item ID': itemId,
-                        'Item': itemId,
-                        'Meal': meal,
-                        'Remarks': entry.remarks || ''
-                    });
-                });
-            } else {
-                attendanceRows.push({
-                    ...baseMeta,
-                    'Item ID': itemId,
-                    'Item': itemId,
-                    'Meal': 'Monthly',
-                    'Status': itemValue?.status || ''
-                });
-                remarksRows.push({
-                    ...baseMeta,
-                    'Item ID': itemId,
-                    'Item': itemId,
-                    'Meal': 'Monthly',
-                    'Remarks': itemValue?.remarks || ''
-                });
-            }
-        });
-
-        if (checklist.sessionRemarks) {
-            mealsForRole.forEach(meal => {
-                if (checklist.sessionRemarks[meal]) {
-                    sessionRows.push({
-                        ...baseMeta,
-                        'Meal': meal,
-                        'Session Remarks': checklist.sessionRemarks[meal]
-                    });
-                }
-            });
+        try {
+            await exportChecklistHistoryToSheet(checklist, userByIdMap);
+            toast.success('Checklist history downloaded!');
+        } catch (err) {
+            console.error('Checklist history export error:', err);
+            toast.error('Failed to export checklist history.');
         }
-
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(attendanceRows.length > 0 ? attendanceRows : [baseMeta]), 'Attendance');
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(remarksRows.length > 0 ? remarksRows : [baseMeta]), 'Remarks');
-        if (sessionRows.length > 0) {
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sessionRows), 'Session Remarks');
-        }
-        XLSX.writeFile(wb, `Checklist_History_${checklist.committeeRole || 'committee'}_${checklist.hostel || 'hostel'}_${checklist.date || checklist.month || 'selected'}.xlsx`);
-        toast.success('Checklist history downloaded!');
     };
 
     useEffect(() => {
@@ -1379,7 +1312,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         }
         try {
             // Admins can freely assign hostels
-            const hostelsToAssign = miniAdminHostels;
+            const hostelsToAssign = miniAdminHostels.map(h => String(h).trim().toUpperCase());
             
             await updateDoc(
                 doc(db, 'artifacts', appId,
@@ -1518,49 +1451,223 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         }
     };
 
+    const findUserByEmailCaseInsensitive = async (rawEmail) => {
+        const email = String(rawEmail || '').trim().toLowerCase();
+        if (!email) return null;
+
+        const localMatch = usersList.find(u => (u.email || '').trim().toLowerCase() === email);
+        if (localMatch?.id) {
+            return {
+                ref: doc(db, 'artifacts', appId, 'users', localMatch.id),
+                id: localMatch.id,
+                data: localMatch
+            };
+        }
+
+        const q = query(collection(db, 'artifacts', appId, 'users'), where('email', '==', email), limit(1));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+            return { ref: snap.docs[0].ref, id: snap.docs[0].id, data: snap.docs[0].data() };
+        }
+
+        const allSnap = await getDocs(collection(db, 'artifacts', appId, 'users'));
+        const fallbackDoc = allSnap.docs.find(d => (d.data().email || '').trim().toLowerCase() === email);
+        if (fallbackDoc) {
+            return { ref: fallbackDoc.ref, id: fallbackDoc.id, data: fallbackDoc.data() };
+        }
+        return null;
+    };
+
+    const addSuperAdmin = async (rawEmail) => {
+        const email = String(rawEmail || '').trim().toLowerCase();
+        if (!email) return;
+        if (!isSuperAdmin) {
+            toast.error('Only Super Admins can grant Super Admin access.');
+            return;
+        }
+        setSubmitting(true);
+        try {
+            if (superAdminsList.length >= MAX_SUPER_ADMINS) {
+                throw new Error(`Maximum ${MAX_SUPER_ADMINS} Super Admins allowed. Demote an existing Super Admin first.`);
+            }
+            const found = await findUserByEmailCaseInsensitive(email);
+            if (!found) {
+                throw new Error('User not found. Ask them to sign in with Google at least once first.');
+            }
+            if (found.data.role === 'super_admin') {
+                throw new Error('This user is already a Super Admin.');
+            }
+
+            const nextSuperAdminEmails = {};
+            superAdminsList.forEach(sa => {
+                const saEmail = String(sa.email || '').trim().toLowerCase();
+                if (saEmail) nextSuperAdminEmails[saEmail] = true;
+            });
+            nextSuperAdminEmails[email] = true;
+
+            const batch = writeBatch(db);
+            batch.update(found.ref, {
+                role: 'super_admin',
+                approved: true,
+                adminApproved: true,
+                email,
+                updatedAt: serverTimestamp()
+            });
+            batch.set(doc(db, 'artifacts', appId, 'config', 'superAdmins'), {
+                emails: nextSuperAdminEmails,
+                updatedAt: serverTimestamp()
+            });
+            await batch.commit();
+
+            await createAuditLog('SUPER_ADMIN_ADDED', found.id, found.data, {
+                previousRole: found.data.role,
+                newRole: 'super_admin'
+            });
+
+            sendAdminNotificationEmail(email, 'Super Admin', 'ADD_ADMIN').catch(() => {});
+
+            setSuccessModal({
+                isOpen: true,
+                title: 'Super Admin Added!',
+                message: `"${email}" now has Super Admin privileges (${superAdminsList.length + 1}/${MAX_SUPER_ADMINS}).`
+            });
+            toast.success('Super Admin added!');
+            setNewSuperAdminEmail('');
+        } catch (err) {
+            toast.error(err.message || 'Failed to add Super Admin.');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const demoteSuperAdmin = (targetUserId, targetEmail) => {
+        if (!isSuperAdmin) {
+            toast.error('Only Super Admins can modify Super Admin roles.');
+            return;
+        }
+        if (targetUserId === user?.uid) {
+            toast.error('Use Transfer Ownership to step down from your own Super Admin role.');
+            return;
+        }
+        if (superAdminsList.length <= 1) {
+            toast.error('Cannot remove the last Super Admin.');
+            return;
+        }
+
+        setConfirmModal({
+            isOpen: true,
+            title: 'Remove Super Admin?',
+            message: `${targetEmail} will be demoted to a regular Admin.`,
+            isDestructive: true,
+            onConfirm: async () => {
+                setConfirmModal(prev => ({ ...prev, isOpen: false }));
+                try {
+                    const userRef = doc(db, 'artifacts', appId, 'users', targetUserId);
+                    const snap = await getDoc(userRef);
+                    const targetData = snap.data();
+
+                    const nextSuperAdminEmails = {};
+                    superAdminsList.forEach(sa => {
+                        if (sa.id === targetUserId) return;
+                        const saEmail = String(sa.email || '').trim().toLowerCase();
+                        if (saEmail) nextSuperAdminEmails[saEmail] = true;
+                    });
+
+                    const batch = writeBatch(db);
+                    batch.update(userRef, {
+                        role: 'admin',
+                        approved: true,
+                        adminApproved: true,
+                        updatedAt: serverTimestamp()
+                    });
+                    if (Object.keys(nextSuperAdminEmails).length > 0) {
+                        batch.set(doc(db, 'artifacts', appId, 'config', 'superAdmins'), {
+                            emails: nextSuperAdminEmails,
+                            updatedAt: serverTimestamp()
+                        });
+                    }
+                    await batch.commit();
+
+                    await createAuditLog('SUPER_ADMIN_DEMOTED', targetUserId, targetData, {
+                        previousRole: 'super_admin',
+                        newRole: 'admin'
+                    });
+
+                    toast.success(`${targetEmail} demoted to Admin.`);
+                } catch (err) {
+                    toast.error(err?.message || 'Failed to demote Super Admin.');
+                }
+            }
+        });
+    };
+
     const transferOwnership = (newEmail) => {
-        if (!newEmail.trim()) return;
+        const email = String(newEmail || '').trim().toLowerCase();
+        if (!email) return;
+        if (email === String(user?.email || '').trim().toLowerCase()) {
+            toast.error('You cannot transfer ownership to yourself.');
+            return;
+        }
         setConfirmModal({
             isOpen: true,
             title: "Transfer Ownership",
-            message: `Are you sure you want to transfer Super Admin privileges to ${newEmail}? You will lose these privileges and become a regular Admin.`,
+            message: `Transfer your Super Admin slot to ${email}? Your account will switch to a regular Admin.`,
             isDestructive: true,
             onConfirm: async () => {
                 setConfirmModal(prev => ({ ...prev, isOpen: false }));
                 setSubmitting(true);
                 try {
-                    const email = newEmail.trim().toLowerCase();
-                    const q = query(collection(db, 'artifacts', appId, 'users'), where('email', '==', email), limit(1));
-                    const snap = await getDocs(q);
-
-                    if (snap.empty) {
-                        throw new Error("User not found. They must sign in once to register before ownership can be transferred.");
+                    const found = await findUserByEmailCaseInsensitive(email);
+                    if (!found) {
+                        throw new Error("User not found. They must sign in once with Google before ownership can be transferred.");
                     }
 
-                    const newOwnerDoc = snap.docs[0];
+                    const currentEmail = String(user?.email || '').trim().toLowerCase();
+                    const nextSuperAdminEmails = {};
+                    superAdminsList.forEach(sa => {
+                        const saEmail = String(sa.email || '').trim().toLowerCase();
+                        if (!saEmail || saEmail === currentEmail) return;
+                        nextSuperAdminEmails[saEmail] = true;
+                    });
+                    nextSuperAdminEmails[email] = true;
 
                     const batch = writeBatch(db);
-                    // BUG 3 FIX: Make new owner super_admin with approved: true and adminApproved: true
-                    batch.update(doc(db, 'artifacts', appId, 'users', newOwnerDoc.id), {
+                    batch.update(found.ref, {
                         role: 'super_admin',
+                        approved: true,
+                        adminApproved: true,
+                        email,
+                        updatedAt: serverTimestamp()
+                    });
+                    batch.update(doc(db, 'artifacts', appId, 'users', user.uid), {
+                        role: 'admin',
                         approved: true,
                         adminApproved: true,
                         updatedAt: serverTimestamp()
                     });
-                    // Downgrade current super_admin to admin
-                    batch.update(doc(db, 'artifacts', appId, 'users', user.uid), { role: 'admin', updatedAt: serverTimestamp() });
-                    await sendAdminNotificationEmail(email, 'Super Admin', 'TRANSFER_OWNERSHIP');
+                    batch.set(doc(db, 'artifacts', appId, 'config', 'superAdmins'), {
+                        emails: nextSuperAdminEmails,
+                        updatedAt: serverTimestamp()
+                    });
 
                     await batch.commit();
+
+                    await createAuditLog('OWNERSHIP_TRANSFERRED', found.id, found.data, {
+                        fromEmail: user?.email,
+                        toEmail: email
+                    });
+
+                    sendAdminNotificationEmail(email, 'Super Admin', 'TRANSFER_OWNERSHIP').catch(() => {});
 
                     setSuccessModal({
                         isOpen: true,
                         title: "Ownership Transferred!",
-                        message: `Super Admin privileges have been successfully transferred to "${email}".`
+                        message: `Super Admin privileges have been transferred to "${email}".`
                     });
+                    setNewOwnerEmail('');
                     toast.success("Ownership transferred successfully.");
                 } catch (err) {
-                    toast.error(err.message);
+                    toast.error(err.message || 'Failed to transfer ownership.');
                 } finally {
                     setSubmitting(false);
                 }
@@ -1719,22 +1826,6 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         } catch (e) { toast.error("Failed to update tagline"); }
     };
 
-    const updateApiKey = async () => {
-        try {
-            const val = newApiKey.trim();
-            if (!val) return toast.error('Please enter a valid API key.');
-            await setDoc(doc(db, 'artifacts', appId, 'config', 'settings'),
-                { geminiApiKey: val }, { merge: true });
-            await onUpdateConfig({ geminiApiKey: val });
-            setSuccessModal({
-                isOpen: true,
-                title: 'API Key Updated!',
-                message: 'Gemini AI API key has been securely updated.'
-            });
-            toast.success('Gemini API Key updated successfully!');
-        } catch (e) { toast.error('Failed to update API Key'); }
-    };
-
     const getTargetHostels = (selection) => {
         if (selection === 'ALL') return config?.hostels || DEFAULT_HOSTELS;
         if (selection.startsWith('GROUP:')) {
@@ -1774,7 +1865,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             // Flatten target hostels from selections
             let finalHostels = [];
             if (noticeHostels.includes('ALL')) {
-                finalHostels = isMiniAdmin ? assignedHostels : ['ALL'];
+                finalHostels = isMiniAdmin
+                    ? assignedHostels.map(h => String(h).trim().toUpperCase())
+                    : ['ALL'];
             } else {
                 noticeHostels.forEach(h => {
                     finalHostels = [...finalHostels, ...getTargetHostels(String(h).trim().toUpperCase())];
@@ -2184,11 +2277,15 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             u => !u.approved && u.role !== 'revoked'
         ).length;
 
-        // Online = active in last 5 minutes
-        const fiveMinsAgo = new Date(Date.now() - 5 * 60 * 1000);
+        // Online = active in last 5 minutes and not explicitly logged out
+        const fiveMinsAgoMs = presenceTick - 5 * 60 * 1000;
         const onlineUsers = relevantUsers.filter(u => {
+            if (u.isOnline === false) return false;
             if (!u.lastActive) return false;
-            return new Date(u.lastActive) > fiveMinsAgo;
+            const activeMs = typeof u.lastActive?.toMillis === 'function'
+                ? u.lastActive.toMillis()
+                : new Date(u.lastActive).getTime();
+            return Number.isFinite(activeMs) && activeMs > fiveMinsAgoMs;
         }).length;
 
         const relevantFeedbacks = isMiniAdmin
@@ -2215,7 +2312,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 ? (relevantFeedbacks.reduce((acc, f) => acc + (f.rating || 0), 0) / relevantFeedbacks.length).toFixed(1)
                 : 'N/A'
         };
-    }, [usersList, proofs, feedbacks, reports, isMiniAdmin, assignedHostels]);
+    }, [usersList, proofs, feedbacks, reports, isMiniAdmin, assignedHostels, presenceTick]);
 
     const filteredProofs = proofs.filter(p => {
         if (isMiniAdmin &&
@@ -2253,6 +2350,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
     const generateQRCode = async () => {
         setQrLoading(true);
         try {
+            const QRCode = (await import('qrcode')).default;
             const appUrl =
                 'https://messmeal4students.vercel.app';
 
@@ -2539,6 +2637,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
     const handleChecklistMaintenance = async () => {
         try {
+            const { default: JSZip } = await import('jszip');
             const zip = new JSZip();
             const maintenance = config?.maintenance || {};
             const now = new Date();
@@ -2584,31 +2683,33 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             ['Breakfast', 'Lunch', 'Dinner'].forEach(meal => {
                                 const entry = meals[meal] || {};
                                 dailyRows.push({
+                                    'Email': doc.submittedByEmail || userByIdMap.get(doc.submittedBy)?.email || '',
+                                    'Registration No': doc.submittedByRegNo || userByIdMap.get(doc.submittedBy)?.registrationId || '',
                                     'Date': doc.date,
                                     'Hostel': doc.hostel || '',
                                     'Committee': committeeLabel,
-                                    'Item ID': itemId,
-                                    'Item': itemText,
+                                    'Item': itemText || itemId,
                                     'Meal': meal,
                                     'Status': entry.status || '',
                                     'Remarks': entry.remarks || '',
                                     'Submitted': doc.submitted ? 'Yes' : 'No',
                                     'Auto Submitted': doc.autoSubmitted ? 'Yes' : 'No',
-                                    'Submitted By': doc.submittedBy || '',
+                                    'Timestamp': formatExcelDate(doc.submittedAt || doc.lastEditedAt || doc.updatedAt || doc.createdAt)
                                 });
                             });
                         } else {
                             // Monthly checklist item
                             monthlyRows.push({
+                                'Email': doc.submittedByEmail || userByIdMap.get(doc.submittedBy)?.email || '',
+                                'Registration No': doc.submittedByRegNo || userByIdMap.get(doc.submittedBy)?.registrationId || '',
                                 'Month': doc.month || '',
                                 'Hostel': doc.hostel || '',
                                 'Committee': committeeLabel,
-                                'Item ID': itemId,
-                                'Item': itemText,
+                                'Item': itemText || itemId,
                                 'Status': meals.status || '',
                                 'Remarks': meals.remarks || '',
                                 'Submitted': doc.submitted ? 'Yes' : 'No',
-                                'Submitted By': doc.submittedBy || '',
+                                'Timestamp': formatExcelDate(doc.submittedAt || doc.lastEditedAt || doc.updatedAt || doc.createdAt)
                             });
                         }
                     });
@@ -2620,18 +2721,18 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             .find(i => i.id === itemId)?.text || '';
 
                         monthlyRows.push({
+                            'Email': doc.submittedByEmail || userByIdMap.get(doc.submittedBy)?.email || '',
+                            'Registration No': doc.submittedByRegNo || userByIdMap.get(doc.submittedBy)?.registrationId || '',
                             'Month': doc.month || '',
                             'Hostel': doc.hostel || '',
                             'Committee': committeeLabel,
-                            'Item ID': itemId,
-                            'Item': itemText,
+                            'Item': itemText || itemId,
                             'Status': entry.status || '',
                             'Remarks': entry.remarks || '',
                             'Submitted': doc.submitted ? 'Yes' : 'No',
-                            'Submitted By': doc.submittedBy || '',
+                            'Timestamp': formatExcelDate(doc.submittedAt || doc.lastEditedAt || doc.updatedAt || doc.createdAt)
                         });
-                    }
-                    );
+                    });
                 }
             });
 
@@ -2648,26 +2749,23 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             setMaintenanceProgress({ phase: 'checklists', step: 'downloading', percent: 45, label: 'Creating Excel sheets...' });
 
             if (dailyRows.length > 0) {
-                const ws1 = XLSX.utils.json_to_sheet(dailyRows);
-                const wb1 = XLSX.utils.book_new();
-                XLSX.utils.book_append_sheet(wb1, ws1, 'Daily Checklists');
-                const excelBuffer1 = XLSX.write(wb1, { bookType: 'xlsx', type: 'array' });
+                const excelBuffer1 = await buildMultiSheetXlsxBuffer([
+                    { name: 'Daily Checklists', rows: dailyRows }
+                ]);
                 zip.file(`Daily_Checklists_${monthLabel.replace(/ /g, '_')}.xlsx`, excelBuffer1);
             }
 
             if (monthlyRows.length > 0) {
-                const ws2 = XLSX.utils.json_to_sheet(monthlyRows);
-                const wb2 = XLSX.utils.book_new();
-                XLSX.utils.book_append_sheet(wb2, ws2, 'Monthly Checklists');
-                const excelBuffer2 = XLSX.write(wb2, { bookType: 'xlsx', type: 'array' });
+                const excelBuffer2 = await buildMultiSheetXlsxBuffer([
+                    { name: 'Monthly Checklists', rows: monthlyRows }
+                ]);
                 zip.file(`Monthly_Checklists_${monthLabel.replace(/ /g, '_')}.xlsx`, excelBuffer2);
             }
 
             if (reportRows.length > 0) {
-                const ws3 = XLSX.utils.json_to_sheet(reportRows);
-                const wb3 = XLSX.utils.book_new();
-                XLSX.utils.book_append_sheet(wb3, ws3, 'Daily Reports Summary');
-                const excelBuffer3 = XLSX.write(wb3, { bookType: 'xlsx', type: 'array' });
+                const excelBuffer3 = await buildMultiSheetXlsxBuffer([
+                    { name: 'Daily Reports Summary', rows: reportRows }
+                ]);
                 zip.file(`Checklist_Reports_${monthLabel.replace(/ /g, '_')}.xlsx`, excelBuffer3);
             }
 
@@ -2730,6 +2828,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
     const handleMaintenanceCleanup = async (type) => {
         try {
+            const { default: JSZip } = await import('jszip');
             const zip = new JSZip();
             const maintenance = config?.maintenance || {};
             const now = new Date();
@@ -2737,22 +2836,25 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             if (type === 'ratings') {
                 setMaintenanceProgress({ phase: 'ratings', step: 'fetching', percent: 5, label: 'Fetching ratings from database...' });
                 const snap = await getDocs(query(collection(db, 'artifacts', appId, 'public', 'data', 'ratings')));
-                const data = snap.docs.map(d => {
+                const data = snap.docs.map((d, i) => {
                     const r = d.data();
+                    const owner = userByIdMap.get(r.studentId);
+                    const email = (r.email || owner?.email || '').toLowerCase();
+                    const isFac = owner?.role === 'faculty' || email.endsWith('@vitap.ac.in') || email.endsWith('@vit.ac.in');
+                    const regNo = isFac ? '' : (r.registrationId || owner?.registrationId || extractStudentRegNo(email) || '');
                     return {
-                        id: d.id,
-                        registrationId: r.registrationId || '',
-                        studentId: r.studentId || '',
-                        studentName: r.studentName || '',
-                        email: r.email || '',
-                        hostel: r.hostel || '',
-                        studyingYear: r.studyingYear || '',
-                        messType: r.messType || '',
-                        mealType: r.mealType || '',
-                        rating: r.rating || '',
-                        comment: r.comment || '',
-                        date: r.date || '',
-                        createdAt: r.createdAt || ''
+                        'S.No': i + 1,
+                        'Email': email,
+                        'Registration No': regNo,
+                        'Name': r.studentName || owner?.name || '',
+                        'Hostel': r.hostel || '',
+                        'Mess Type': r.messType || '',
+                        'Studying Year': isFac ? '' : (r.studyingYear || owner?.studyingYear || ''),
+                        'Meal': r.mealType || '',
+                        'Rating': r.rating ?? '',
+                        'Comment': r.comment || '',
+                        'Date': r.date || '',
+                        'Timestamp': formatExcelDate(r.createdAt)
                     };
                 });
                 setMaintenanceProgress({ phase: 'ratings', step: 'fetching', percent: 30, label: `Fetched ${data.length} ratings...` });
@@ -2766,7 +2868,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 }
 
                 setMaintenanceProgress({ phase: 'ratings', step: 'downloading', percent: 40, label: 'Building ZIP file...' });
-                const csvContent = XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(data));
+                const csvContent = await rowsToCsvString(data);
                 const monthLabel = now.toLocaleString('default', { month: 'long', year: 'numeric' });
                 zip.file(`Ratings_${monthLabel.replace(/ /g, '_')}.csv`, csvContent);
                 setMaintenanceProgress({ phase: 'ratings', step: 'downloading', percent: 55, label: 'Compressing data...' });
@@ -2814,23 +2916,26 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             } else if (type === 'proofs') {
                 setMaintenanceProgress({ phase: 'proofs', step: 'fetching', percent: 5, label: 'Fetching complaint proofs...' });
                 const snap = await getDocs(query(collection(db, 'artifacts', appId, 'public', 'data', 'proofs')));
-                const data = snap.docs.map(d => {
+                const data = snap.docs.map((d, i) => {
                     const p = d.data();
+                    const owner = userByIdMap.get(p.studentId);
+                    const email = (p.email || owner?.email || '').toLowerCase();
+                    const isFac = owner?.role === 'faculty' || email.endsWith('@vitap.ac.in') || email.endsWith('@vit.ac.in');
+                    const regNo = isFac ? '' : (p.registrationId || owner?.registrationId || extractStudentRegNo(email) || '');
                     return {
-                        id: d.id,
-                        registrationId: p.registrationId || '',
-                        studentId: p.studentId || '',
-                        studentName: p.studentName || '',
-                        email: p.email || '',
-                        hostel: p.hostel || '',
-                        studyingYear: p.studyingYear || '',
-                        messType: p.messType || '',
-                        mealType: p.mealType || p.session || '',
-                        date: p.date || '',
-                        description: p.description || '',
-                        status: p.status || '',
-                        imageUrl: p.imageUrl || '',
-                        createdAt: p.createdAt || ''
+                        'S.No': i + 1,
+                        'Email': email,
+                        'Registration No': regNo,
+                        'Name': p.studentName || owner?.name || '',
+                        'Hostel': p.hostel || '',
+                        'Mess Type': p.messType || '',
+                        'Studying Year': isFac ? '' : (p.studyingYear || owner?.studyingYear || ''),
+                        'Meal': p.mealType || p.session || '',
+                        'Date': p.date || '',
+                        'Description': p.description || '',
+                        'Status': p.status || 'Pending',
+                        'Images Count': Array.isArray(p.images) ? p.images.length : (p.imageUrl ? 1 : 0),
+                        'Timestamp': formatExcelDate(p.createdAt)
                     };
                 });
                 setMaintenanceProgress({ phase: 'proofs', step: 'fetching', percent: 30, label: `Fetched ${data.length} proofs...` });
@@ -2844,32 +2949,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 }
 
                 setMaintenanceProgress({ phase: 'proofs', step: 'downloading', percent: 40, label: 'Building ZIP file...' });
-                const csvContent = XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(
-                    data.map(p => ({
-                        id: p.id,
-                        registrationId: p.registrationId || '',
-                        studentId: p.studentId || '',
-                        studentName: p.studentName || '',
-                        email: p.email || '',
-                        hostel: p.hostel || '',
-                        studyingYear: p.studyingYear || '',
-                        messType: p.messType || '',
-                        mealType: p.mealType || '',
-                        date: p.date || '',
-                        description: p.description || '',
-                        status: p.status || '',
-                        imageUrl: p.imageUrl || '',
-                        createdAt: p.createdAt || ''
-                    }))
-                ));
+                const csvContent = await rowsToCsvString(data);
                 const sundayLabel = new Date().toLocaleDateString('en-CA');
                 zip.file(`Proofs_${sundayLabel}.csv`, csvContent);
-
-                const imageList = data
-                    .filter(p => p.imageUrl)
-                    .map(p => `${p.studentName || 'Unknown'} | ${p.registrationId || 'N/A'} | ${p.studentId || 'N/A'} | ${p.studyingYear || 'N/A'} | ${p.date} | ${p.mealType} | ${p.imageUrl}`)
-                    .join('\n');
-                if (imageList) zip.file(`Proof_Image_URLs_${sundayLabel}.txt`, imageList);
 
                 setMaintenanceProgress({ phase: 'proofs', step: 'downloading', percent: 55, label: 'Compressing data...' });
                 const content = await zip.generateAsync({ type: 'blob' }, (metadata) => {
@@ -2933,35 +3015,51 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         }
     };
 
-    const exportUsers = () => {
+    const exportUsers = async () => {
         if (usersList.length === 0) {
             toast.error('No users to export.');
             return;
         }
-        const data = filteredUsers.map((u, i) => ({
-            'S.No': i + 1,
-            'Name': u.name || '',
-            'Email': u.email || '',
-            'Role': u.role || '',
-            'Registration ID': u.role === 'faculty' ? '' : (u.registrationId || ''),
-            'Hostel': u.hostel || '',
-            'Mess Type': u.messType || '',
-            'Studying Year': u.role === 'faculty' ? '' : (u.studyingYear || ''),
-            'Committee Role': u.committeeRole
-                ? COMMITTEE_ROLES[u.committeeRole] || ''
-                : '',
-            'Status': u.approved ? 'Active' : 'Inactive',
-            'Created At': u.createdAt
-                ? new Date(u.createdAt)
-                    .toLocaleDateString()
-                : '',
-            'Last Active': u.lastActive
-                ? new Date(u.lastActive)
-                    .toLocaleString()
-                : ''
-        }));
-        exportToExcel(data, `MessMeal_Users_${new Date().toLocaleDateString('en-CA')}`);
-        toast.success(`Exported ${data.length} users to Excel!`);
+        try {
+            const count = await exportUsersExcel(filteredUsers);
+            toast.success(`Exported ${count} users to Excel!`);
+        } catch (err) {
+            console.error('Export users failed:', err);
+            toast.error('Failed to export users.');
+        }
+    };
+
+    const exportRatingsExcel = async (rows) => {
+        if (!rows || rows.length === 0) return toast.error('No ratings to export.');
+        try {
+            const count = await exportRatingsToSheet(rows, userByIdMap);
+            toast.success(`Exported ${count} ratings to Excel!`);
+        } catch (err) {
+            console.error('Export ratings failed:', err);
+            toast.error('Failed to export ratings.');
+        }
+    };
+
+    const exportReportsExcel = async (rows) => {
+        if (!rows || rows.length === 0) return toast.error('No reports to export.');
+        try {
+            const count = await exportReportsToSheet(rows, userByIdMap);
+            toast.success(`Exported ${count} reports to Excel!`);
+        } catch (err) {
+            console.error('Export reports failed:', err);
+            toast.error('Failed to export reports.');
+        }
+    };
+
+    const exportProofsExcel = async (rows) => {
+        if (!rows || rows.length === 0) return toast.error('No complaint proofs to export.');
+        try {
+            const count = await exportProofsToSheet(rows, userByIdMap);
+            toast.success(`Exported ${count} complaint proofs to Excel!`);
+        } catch (err) {
+            console.error('Export proofs failed:', err);
+            toast.error('Failed to export complaint proofs.');
+        }
     };
 
     const renderContent = () => {
@@ -3010,7 +3108,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                   rounded-xl text-sm
                                   font-bold transition-all
                                   ${analyticsDays === d
-                                                ? 'bg-primary text-white shadow-md'
+                                                ? 'bg-primary text-on-primary shadow-md'
                                                 : 'text-zinc-500 hover:text-primary hover:bg-zinc-100 dark:hover:bg-surface/10'
                                             }`}
                                     >
@@ -3273,43 +3371,34 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 return (
                     <div className="space-y-8 animate-fade-in">
                         {/* Welcome Banner */}
-                        <div className="relative overflow-hidden p-6 sm:p-8 rounded-2xl bg-gradient-to-r from-primary to-secondary text-white shadow-card">
-                            {/* Decorative background icon */}
-                            <div className="absolute right-[-20px] top-[-20px] opacity-10 rotate-12">
-                                <Settings size={200} />
-                            </div>
-
-                            <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+                        <div className="p-6 sm:p-8 rounded-2xl bg-primary text-on-primary border border-primary shadow-sm">
+                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
                                 <div>
-                                    <h1 className="text-4xl md:text-5xl font-heading font-black tracking-tight mb-2 flex items-center gap-3">
-                                        {greeting.text}, {userData?.name?.split(' ')[0] || 'Admin'} {greeting.emoji}
+                                    <h1 className="text-3xl md:text-4xl font-heading font-bold tracking-tight mb-2">
+                                        {greeting.text}, {userData?.name?.split(' ')[0] || 'Admin'}
                                     </h1>
-                                    <div className="flex items-center gap-3 text-white/80 font-medium">
-                                        <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface/10 backdrop-blur-md border border-white/20">
-                                            <Shield size={14} className="text-white" />
-                                            <span className="text-xs uppercase tracking-wider font-bold">
-                                                {isSuperAdmin ? 'Super Admin' : 'Admin'}
-                                            </span>
-                                        </div>
-                                        <span className="text-white/40">|</span>
-                                        <span className="text-sm opacity-90">
+                                    <div className="flex items-center gap-3 text-on-primary/90 font-medium text-sm">
+                                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-white/15 border border-white/20 text-xs font-semibold">
+                                            <Shield size={13} />
+                                            {isSuperAdmin ? 'Super Admin' : 'Admin'}
+                                        </span>
+                                        <span>·</span>
+                                        <span>
                                             Managing {isSuperAdmin ? 'All Hostels' : (userData?.hostel || 'Hostel')}
                                         </span>
                                     </div>
                                 </div>
 
-                                <div className="hidden lg:flex items-center gap-4 bg-surface/10 backdrop-blur-md px-6 py-4 rounded-2xl border border-white/20">
+                                <div className="hidden lg:flex items-center gap-4 bg-white/10 px-5 py-3.5 rounded-xl border border-white/20">
                                     <div className="flex flex-col items-end">
-                                        <p className="text-2xl font-black tracking-tighter leading-none">
+                                        <p className="text-xl font-bold tracking-tight leading-none tabular-nums">
                                             {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                         </p>
-                                        <p className="text-[10px] font-bold uppercase tracking-widest text-white/60 mt-1">
+                                        <p className="text-xs text-on-primary/75 mt-1">
                                             {currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
                                         </p>
                                     </div>
-                                    <div className="w-10 h-10 rounded-xl bg-surface/20 flex items-center justify-center">
-                                        <Clock4 size={20} className="text-white" />
-                                    </div>
+                                    <Clock4 size={20} className="text-on-primary/90" />
                                 </div>
                             </div>
                         </div>
@@ -3337,49 +3426,35 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-5">
+                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
                             {[
-                                { label: 'Online Now', value: stats.onlineUsers, icon: Globe, hero: true, loading: isLoadingUsers, color: 'bg-emerald-600' },
-                                { label: 'Registered', value: stats.totalUsers, icon: Users, hero: true, loading: isLoadingUsers, color: 'bg-indigo-600' },
-                                { label: 'Students', value: stats.students, icon: User, iconColor: 'text-blue-500 dark:text-blue-400', badgeBg: 'bg-blue-50 dark:bg-blue-900/30', loading: isLoadingUsers },
-                                { label: 'Pending', value: stats.pendingUsers, icon: Clock4, iconColor: 'text-amber-500', badgeBg: 'bg-amber-50 dark:bg-amber-900/30', loading: isLoadingUsers },
-                                { label: 'Reports', value: stats.pendingReports, icon: ShieldAlert, iconColor: 'text-error', badgeBg: 'bg-error/10', loading: isLoadingReports }
-                            ].map((stat, i) => (
-                                stat.hero ? (
-                                    /* Hero card — accent colored */
-                                    <div key={stat.label} className={`p-5 rounded-2xl flex flex-col transition-transform hover:-translate-y-1 duration-200
-                                        ${stat.color || 'bg-primary'} dark:bg-primary text-white shadow-lg relative overflow-hidden`}>
-                                        <div className="absolute top-2 right-2 flex items-center gap-1.5">
-                                            <span className="flex h-1.5 w-1.5 rounded-full bg-surface animate-pulse"></span>
-                                            <span className="text-[7px] font-black uppercase tracking-widest opacity-80">Live</span>
+                                { label: 'Live Online', value: stats.onlineUsers, icon: Globe, live: true, accent: 'bg-emerald-600 text-white border-emerald-600', loading: isLoadingUsers },
+                                { label: 'Registered Students', value: stats.students, icon: Users, accent: 'bg-surface text-on-surface border-outline', iconWrap: 'bg-primary/10 text-primary', loading: isLoadingUsers },
+                                { label: 'Total Accounts', value: stats.totalUsers, icon: User, accent: 'bg-surface text-on-surface border-outline', iconWrap: 'bg-surface-container text-on-surface-variant', loading: isLoadingUsers },
+                                { label: 'Pending Approval', value: stats.pendingUsers, icon: Clock4, accent: 'bg-surface text-on-surface border-outline', iconWrap: 'bg-amber-500/10 text-amber-600 dark:text-amber-400', loading: isLoadingUsers },
+                                { label: 'Open Reports', value: stats.pendingReports, icon: ShieldAlert, accent: 'bg-surface text-on-surface border-outline', iconWrap: 'bg-error/10 text-error', loading: isLoadingReports }
+                            ].map((stat) => (
+                                <div key={stat.label} className={`p-5 rounded-2xl border flex flex-col justify-between relative ${stat.accent}`}>
+                                    <div className="flex items-center justify-between mb-4">
+                                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${stat.live ? 'bg-white/20 text-white' : stat.iconWrap}`}>
+                                            <stat.icon size={20} />
                                         </div>
-                                        <div className="bg-surface/20 w-10 h-10 rounded-xl flex items-center justify-center mb-4">
-                                            <stat.icon size={22} className="text-white" />
-                                        </div>
-                                        <div className="text-4xl font-heading font-black tracking-tight">
-                                            {stat.loading ? <div className="h-10 w-16 bg-surface/20 animate-pulse rounded-lg" /> : stat.value}
-                                        </div>
-                                        <p className="text-xs font-bold uppercase tracking-widest mt-1 text-white/70">{stat.label}</p>
-                                    </div>
-                                ) : (
-                                    /* Regular cards */
-                                    <div key={stat.label} className="p-5 rounded-2xl flex flex-col transition-transform hover:-translate-y-1 duration-200
-                                        bg-surface dark:bg-surface border border-outline/20 dark:border-outline/20 shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-none relative">
-                                        {stat.label === 'Pending' && stat.value > 0 && (
-                                            <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                                                <span className="flex h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse"></span>
-                                                <span className="text-[7px] font-black uppercase tracking-widest text-amber-500">Live</span>
-                                            </div>
+                                        {stat.live && (
+                                            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold bg-white/15 px-2 py-0.5 rounded-full">
+                                                <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+                                                Live
+                                            </span>
                                         )}
-                                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-4 ${stat.badgeBg}`}>
-                                            <stat.icon size={20} className={stat.iconColor} />
-                                        </div>
-                                        <div className="text-4xl font-heading font-black tracking-tight text-on-surface dark:text-on-surface">
-                                            {stat.loading ? <div className="h-10 w-16 bg-zinc-200 dark:bg-surface/10 animate-pulse rounded-lg" /> : stat.value}
-                                        </div>
-                                        <p className="text-xs font-bold uppercase tracking-widest mt-1 text-on-surface-variant dark:text-on-surface-variant">{stat.label}</p>
                                     </div>
-                                )
+                                    <div>
+                                        <div className="text-3xl font-heading font-bold tracking-tight tabular-nums">
+                                            {stat.loading ? <div className="h-9 w-16 bg-current/15 animate-pulse rounded-lg" /> : stat.value}
+                                        </div>
+                                        <p className={`text-xs font-semibold mt-1 ${stat.live ? 'text-white/85' : 'text-on-surface-variant'}`}>
+                                            {stat.label}
+                                        </p>
+                                    </div>
+                                </div>
                             ))}
                         </div>
 
@@ -4080,8 +4155,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         setNoticeHostels(['ALL']);
                                                     }}
                                                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${noticeHostels.includes('ALL')
-                                                        ? 'bg-primary text-white border-primary shadow-md shadow-primary/20/20'
-                                                        : 'bg-surface dark:bg-surface/5 text-zinc-500 border-outline/20 hover:border-primary/30'
+                                                        ? 'bg-primary text-on-primary border-primary shadow-sm'
+                                                        : 'bg-surface dark:bg-surface/5 text-on-surface-variant border-outline hover:border-primary/40'
                                                         }`}
                                                 >
                                                     All Hostels
@@ -4101,8 +4176,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         setNoticeHostels(next.length === 0 ? ['ALL'] : next);
                                                     }}
                                                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${noticeHostels.includes(`GROUP:${group.name}`)
-                                                        ? 'bg-primary text-white border-primary shadow-md shadow-primary/20/20'
-                                                        : 'bg-surface dark:bg-surface/5 text-zinc-500 border-outline/20 hover:border-primary/30'
+                                                        ? 'bg-primary text-on-primary border-primary shadow-sm'
+                                                        : 'bg-surface dark:bg-surface/5 text-on-surface-variant border-outline hover:border-primary/40'
                                                         }`}
                                                 >
                                                     {group.name}
@@ -4121,8 +4196,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         setNoticeHostels(next.length === 0 ? ['ALL'] : next);
                                                     }}
                                                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${noticeHostels.includes(hostel)
-                                                        ? 'bg-primary text-white border-primary shadow-md shadow-primary/20'
-                                                        : 'bg-surface dark:bg-surface/5 text-zinc-500 border-outline/20 hover:border-primary/30'
+                                                        ? 'bg-primary text-on-primary border-primary shadow-sm'
+                                                        : 'bg-surface dark:bg-surface/5 text-on-surface-variant border-outline hover:border-primary/40'
                                                         }`}
                                                 >
                                                     {hostel}
@@ -4146,8 +4221,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             <button
                                                 onClick={() => setNoticeMessTypes(['ALL'])}
                                                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${noticeMessTypes.includes('ALL')
-                                                    ? 'bg-primary text-white border-primary shadow-md shadow-primary/20/20'
-                                                    : 'bg-surface dark:bg-surface/5 text-zinc-500 border-outline/20 hover:border-primary/30'
+                                                    ? 'bg-primary text-on-primary border-primary shadow-sm'
+                                                    : 'bg-surface dark:bg-surface/5 text-on-surface-variant border-outline hover:border-primary/40'
                                                     }`}
                                             >
                                                 All Types
@@ -4165,8 +4240,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                         setNoticeMessTypes(next.length === 0 ? ['ALL'] : next);
                                                     }}
                                                     className={`px-4 py-2 rounded-xl text-xs font-bold transition-all border ${noticeMessTypes.includes(type)
-                                                        ? 'bg-primary text-white border-primary shadow-md shadow-primary/20/20'
-                                                        : 'bg-surface dark:bg-surface/5 text-zinc-500 border-outline/20 hover:border-primary/30'
+                                                        ? 'bg-primary text-on-primary border-primary shadow-sm'
+                                                        : 'bg-surface dark:bg-surface/5 text-on-surface-variant border-outline hover:border-primary/40'
                                                         }`}
                                                 >
                                                     {type}
@@ -4179,7 +4254,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 <Button
                                     onClick={createNotice}
                                     disabled={!noticeTitle.trim() || !noticeMessage.trim()}
-                                    className="w-full py-5 text-lg bg-primary dark:bg-primary text-white hover:scale-[1.01] active:scale-[0.99] transition-all shadow-xl shadow-primary/20/20 dark:shadow-primary/20/20 font-black"
+                                    className="w-full py-4 text-base font-bold"
                                 >
                                     Publish Broadcast
                                 </Button>
@@ -4232,7 +4307,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 <button
                                     onClick={() => setFeedbackSubTab('ratings')}
                                     className={`px-5 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 flex items-center gap-2 ${feedbackSubTab === 'ratings'
-                                        ? 'bg-primary dark:bg-primary text-white shadow-md'
+                                        ? 'bg-primary dark:bg-primary text-on-primary shadow-md'
                                         : 'text-zinc-500 dark:text-zinc-400 hover:text-primary dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-surface/10'
                                         }`}
                                 >
@@ -4241,7 +4316,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 <button
                                     onClick={() => setFeedbackSubTab('suggestions')}
                                     className={`px-5 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 flex items-center gap-2 relative ${feedbackSubTab === 'suggestions'
-                                        ? 'bg-primary dark:bg-primary text-white shadow-md'
+                                        ? 'bg-primary dark:bg-primary text-on-primary shadow-md'
                                         : 'text-zinc-500 dark:text-zinc-400 hover:text-primary dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-surface/10'
                                         }`}
                                 >
@@ -4256,12 +4331,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
                             <div className="flex flex-wrap items-center gap-3">
                                 {feedbackSubTab === 'ratings' ? (
-                                    <Button variant="secondary" onClick={() => exportToExcel(feedbacks, 'student_feedback')} disabled={feedbacks.length === 0} className="bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20 font-bold shadow-none">
+                                    <Button variant="secondary" onClick={() => exportRatingsExcel(feedbacks)} disabled={feedbacks.length === 0} className="bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20 font-bold shadow-none">
                                         <FileSpreadsheet size={16} className="mr-2" />
                                         Export Ratings
                                     </Button>
                                 ) : (
-                                    <Button variant="secondary" onClick={() => exportToExcel(reports, 'suggestions_bugs')} disabled={reports.length === 0} className="bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20 font-bold shadow-none">
+                                    <Button variant="secondary" onClick={() => exportReportsExcel(reports)} disabled={reports.length === 0} className="bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20 font-bold shadow-none">
                                         <FileSpreadsheet size={16} className="mr-2" />
                                         Export Reports
                                     </Button>
@@ -4437,7 +4512,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     className={`px-4 py-2 rounded-xl text-sm
                                         font-bold transition-all duration-200
                                         ${reportFilter === f.id
-                                            ? 'bg-primary dark:bg-primary text-white shadow-md'
+                                            ? 'bg-primary dark:bg-primary text-on-primary shadow-md'
                                             : 'text-zinc-500 hover:text-primary hover:bg-zinc-100 dark:hover:bg-surface/10'
                                         }`}
                                 >
@@ -5022,7 +5097,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <button
                                                     key={tab}
                                                     onClick={() => setChecklistHistoryTab(tab)}
-                                                    className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${checklistHistoryTab === tab ? 'bg-primary text-white' : 'bg-zinc-100 dark:bg-surface/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-surface/20'}`}
+                                                    className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${checklistHistoryTab === tab ? 'bg-primary text-on-primary' : 'bg-zinc-100 dark:bg-surface/10 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-surface/20'}`}
                                                 >
                                                     {tab === 'attendance' ? 'Attendance' : tab === 'remarks' ? 'Remarks' : 'Session Remarks'}
                                                 </button>
@@ -5158,7 +5233,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     <Download size={16} className="mr-2" />
                                     Download All {filteredProofs.length > 0 && `(${filteredProofs.length})`}
                                 </Button>
-                                <Button variant="secondary" onClick={() => exportToExcel(filteredProofs, 'complaint_proofs')} disabled={filteredProofs.length === 0} className="bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20 shadow-none font-bold">
+                                <Button variant="secondary" onClick={() => exportProofsExcel(filteredProofs)} disabled={filteredProofs.length === 0} className="bg-zinc-100 dark:bg-surface/10 text-zinc-900 text-on-surface border-zinc-200 dark:border-white/20 hover:bg-zinc-200 dark:hover:bg-surface/20 shadow-none font-bold">
                                     <FileSpreadsheet size={16} className="mr-2" />
                                     Export Excel
                                 </Button>
@@ -5414,7 +5489,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     <button
                                         key={f.id}
                                         onClick={() => setUserFilter(f.id)}
-                                        className={`px-4 py-2 rounded-xl text-sm font-bold transition-all duration-200 outline-none ${userFilter === f.id ? 'bg-primary dark:bg-primary text-white shadow-md' : 'text-zinc-500 dark:text-zinc-400 hover:text-primary dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-surface/10'}`}
+                                        className={`px-4 py-2 rounded-xl text-sm font-bold transition-all duration-200 outline-none ${userFilter === f.id ? 'bg-primary dark:bg-primary text-on-primary shadow-md' : 'text-zinc-500 dark:text-zinc-400 hover:text-primary dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-surface/10'}`}
                                     >
                                         {f.label}
                                     </button>
@@ -5443,7 +5518,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         placeholder="Enter user email..."
                                         className="flex-1 min-w-0 p-3 sm:p-4 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-primary/30 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner text-sm"
                                     />
-                                    <Button onClick={addAdmin} disabled={!newAdminEmail.trim()} className="py-3 sm:py-4 px-4 sm:px-8 w-full sm:w-auto shrink-0 bg-primary dark:bg-primary text-white hover:opacity-90 shadow-md min-h-[44px] font-bold">
+                                    <Button onClick={addAdmin} disabled={!newAdminEmail.trim()} className="py-3 sm:py-4 px-4 sm:px-8 w-full sm:w-auto shrink-0 bg-primary dark:bg-primary text-on-primary hover:opacity-90 shadow-md min-h-[44px] font-bold">
                                         Add Admin
                                     </Button>
                                 </div>
@@ -5468,8 +5543,11 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         {paginatedUsers.map(u => (
                                             <tr key={u.id} className="hover:bg-zinc-50 dark:hover:bg-surface/5 transition-colors bg-transparent group border-b border-outline/10">
                                                 <td className="p-5">
-                                                    <div className="font-heading font-bold text-on-surface text-on-surface text-base">{u.name || 'N/A'}</div>
-                                                    <div className="text-sm font-medium text-zinc-500 dark:text-zinc-400 mt-1">{u.email}</div>
+                                                    <div className="font-heading font-bold text-on-surface text-base">{u.name || 'N/A'}</div>
+                                                    <div className="text-sm font-medium text-on-surface-variant mt-0.5">{u.email}</div>
+                                                    {u.role !== 'faculty' && u.registrationId && (
+                                                        <div className="text-xs font-semibold text-primary mt-0.5">{u.registrationId}</div>
+                                                    )}
                                                 </td>
                                                 <td className="p-5">
                                                     <Badge variant={u.role || 'student'}>
@@ -5478,30 +5556,26 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 </td>
                                                 <td className="p-5 hidden md:table-cell">
                                                     {u.role === 'mini_admin' && u.assignedHostels && u.assignedHostels.length > 0 ? (
-                                                        <span className="text-sm font-semibold text-primary dark:text-primary bg-primary/10 dark:bg-primary/10 px-3 py-1 rounded-lg whitespace-nowrap">
+                                                        <span className="text-sm font-semibold text-primary bg-primary/10 px-3 py-1 rounded-lg whitespace-nowrap">
                                                             {u.assignedHostels.join(', ')}
                                                         </span>
                                                     ) : (
-                                                        <span className="text-sm font-semibold text-zinc-400">-</span>
+                                                        <span className="text-sm font-semibold text-on-surface-variant">-</span>
                                                     )}
                                                 </td>
                                                 <td className="p-5 hidden md:table-cell">
-                                                    <span className="text-sm font-semibold text-zinc-300">
+                                                    <span className="text-sm font-semibold text-on-surface-variant">
                                                         {u.hostel ? `${u.hostel} (${u.messType})` : '-'}
                                                     </span>
                                                 </td>
                                                 <td className="p-5 hidden md:table-cell">
-                                                    {!isMiniAdmin && (isSuperAdmin || userData?.role === 'admin') ? (
+                                                    {!isMiniAdmin && (isSuperAdmin || userData?.role === 'admin') && (u.role !== 'super_admin' || isSuperAdmin) ? (
                                                         <select
                                                             value={u.committeeRole || ''}
                                                             onChange={(e) =>
                                                                 assignCommitteeRole(u.id, e.target.value)
                                                             }
-                                                            className="text-xs font-bold p-2 rounded-xl
-                                                                bg-zinc-100 dark:bg-black/40 border
-                                                                border-outline/20
-                                                                text-zinc-700 text-on-surface outline-none
-                                                                cursor-pointer"
+                                                            className="text-xs font-semibold p-2 rounded-xl bg-surface-container border border-outline text-on-surface outline-none cursor-pointer"
                                                         >
                                                             <option value="">None</option>
                                                             {Object.entries(COMMITTEE_ROLES).map(
@@ -5513,7 +5587,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                             )}
                                                         </select>
                                                     ) : (
-                                                        <span className="text-xs font-bold text-zinc-400">
+                                                        <span className="text-xs font-semibold text-on-surface-variant">
                                                             {u.committeeRole
                                                                 ? COMMITTEE_ROLES[u.committeeRole]
                                                                 : '—'}
@@ -5526,187 +5600,20 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                     </Badge>
                                                 </td>
                                                 <td className="p-2 sm:p-5 text-right w-1 min-w-fit sm:min-w-[160px]">
-                                                    <div className="flex flex-col gap-0.5 sm:gap-1.5 items-end">
-                                                        <div className="hidden">
-                                                        {/* Mini Admin: Can only download/view, no role assignments */}
-                                                        {isMiniAdmin ? (
-                                                            <span className="text-xs text-zinc-400 italic">View Only</span>
-                                                        ) : u.role === 'revoked' ? (
-                                                            <button
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    approveUser(u.id, u);
-                                                                }}
-                                                                className="text-xs py-1.5 sm:py-2 px-2 sm:px-3
-                                                                    rounded-lg sm:rounded-xl bg-emerald-500/10
-                                                                    text-emerald-600 border
-                                                                    border-emerald-500/30
-                                                                    hover:bg-emerald-500
-                                                                    hover:text-white
-                                                                    transition-all font-bold min-h-[40px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap"
-                                                            >
-                                                                Restore Access
-                                                            </button>
-                                                        ) : u.role === 'admin' ? (
-                                                            <>
-                                                                <button
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        demoteAdmin(u.id, u.email);
-                                                                    }}
-                                                                    className="text-xs py-1.5 sm:py-2 px-2 sm:px-3
-                                                                        rounded-lg sm:rounded-xl bg-amber-500/10
-                                                                        text-amber-600 border
-                                                                        border-amber-500/30
-                                                                        hover:bg-amber-500
-                                                                        hover:text-white
-                                                                        transition-all font-bold min-h-[40px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap"
-                                                                >
-                                                                    Remove Admin
-                                                                </button>
-                                                                <button
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        revokeUser(u.id, u.role);
-                                                                    }}
-                                                                    className="text-xs py-1.5 sm:py-2 px-2 sm:px-3
-                                                                        rounded-lg sm:rounded-xl bg-error/10
-                                                                        text-error border
-                                                                        border-error/30
-                                                                        hover:bg-error
-                                                                        hover:text-white
-                                                                        transition-all font-bold min-h-[40px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap"
-                                                                >
-                                                                    Revoke All
-                                                                </button>
-                                                            </>
-                                                        ) : u.role === 'faculty' &&
-                                                            u.role !== 'super_admin' ? (
-                                                            <>
-                                                                <button
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        restoreAdmin(u.id);
-                                                                    }}
-                                                                    className="text-xs py-1.5 sm:py-2 px-2 sm:px-3
-                                                                        rounded-lg sm:rounded-xl bg-blue-500/10
-                                                                        text-blue-600 border
-                                                                        border-blue-500/30
-                                                                        hover:bg-blue-500
-                                                                        hover:text-white
-                                                                        transition-all font-bold min-h-[40px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap"
-                                                                >
-                                                                    Make Admin
-                                                                </button>
-                                                                <button
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        setMiniAdminTargetUser(u);
-                                                                        setShowMiniAdminModal(true);
-                                                                    }}
-                                                                    className="text-xs py-1.5 sm:py-2 px-2 sm:px-3
-                                                                        rounded-lg sm:rounded-xl bg-purple-500/10
-                                                                        text-purple-600 border
-                                                                        border-purple-500/30
-                                                                        hover:bg-purple-500
-                                                                        hover:text-white
-                                                                        transition-all font-bold min-h-[40px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap"
-                                                                >
-                                                                    Mini Admin
-                                                                </button>
-                                                                <button
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        revokeUser(u.id, u.role);
-                                                                    }}
-                                                                    className="text-xs py-1.5 sm:py-2 px-2 sm:px-3
-                                                                        rounded-lg sm:rounded-xl bg-error/10
-                                                                        text-error border
-                                                                        border-error/30
-                                                                        hover:bg-error
-                                                                        hover:text-white
-                                                                        transition-all font-bold min-h-[40px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap"
-                                                                >
-                                                                    Revoke
-                                                                </button>
-                                                            </>
-                                                        ) : u.role === 'mini_admin' ? (
-                                                            <>
-                                                                <button
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        setMiniAdminTargetUser(u);
-                                                                        setShowMiniAdminModal(true);
-                                                                    }}
-                                                                    className="text-xs py-1.5 sm:py-2 px-2 sm:px-3
-                                                                        rounded-lg sm:rounded-xl bg-purple-500/10
-                                                                        text-purple-600 border
-                                                                        border-purple-500/30
-                                                                        hover:bg-purple-500
-                                                                        hover:text-white
-                                                                        transition-all font-bold min-h-[40px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap"
-                                                                >
-                                                                    Edit Hostels
-                                                                </button>
-                                                                <button
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        removeMiniAdmin(u.id);
-                                                                    }}
-                                                                    className="text-xs py-1.5 sm:py-2 px-2 sm:px-3
-                                                                        rounded-lg sm:rounded-xl bg-amber-500/10
-                                                                        text-amber-600 border
-                                                                        border-amber-500/30
-                                                                        hover:bg-amber-500
-                                                                        hover:text-white
-                                                                        transition-all font-bold min-h-[40px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap"
-                                                                >
-                                                                    Remove Mini Admin
-                                                                </button>
-                                                                <button
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        revokeUser(u.id, u.role);
-                                                                    }}
-                                                                    className="text-xs py-1.5 sm:py-2 px-2 sm:px-3
-                                                                        rounded-lg sm:rounded-xl bg-error/10
-                                                                        text-error border
-                                                                        border-error/30
-                                                                        hover:bg-error
-                                                                        hover:text-white
-                                                                        transition-all font-bold min-h-[40px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap"
-                                                                >
-                                                                    Revoke
-                                                                </button>
-                                                            </>
-                                                        ) : u.role === 'student' ? (
-                                                            <button
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    revokeUser(u.id, u.role);
-                                                                }}
-                                                                className="text-xs py-1.5 sm:py-2 px-2 sm:px-3
-                                                                    rounded-lg sm:rounded-xl bg-error/10 text-error
-                                                                    border border-error/30
-                                                                    hover:bg-error hover:text-white
-                                                                    transition-all font-bold min-h-[40px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap"
-                                                            >
-                                                                Revoke
-                                                            </button>
-                                                        ) : null}
-                                                        </div>
+                                                    <div className="flex flex-col gap-1.5 items-end">
                                                         {isMiniAdmin && (
-                                                            <span className="text-xs text-zinc-400 italic">View Only</span>
+                                                            <span className="text-xs text-on-surface-variant italic">View Only</span>
                                                         )}
-                                                        {!isMiniAdmin && (isSuperAdmin || userData?.role === 'admin') && (
+                                                        {!isMiniAdmin && (isSuperAdmin || (userData?.role === 'admin' && u.role !== 'super_admin')) && (
                                                             <button
+                                                                type="button"
                                                                 onClick={(e) => {
                                                                     e.preventDefault();
                                                                     e.stopPropagation();
                                                                     setRoleActionUser(u);
                                                                     setShowRoleActionModal(true);
                                                                 }}
-                                                                className="text-xs py-1.5 sm:py-2 px-2 sm:px-3 rounded-lg sm:rounded-xl bg-indigo-500/10 text-indigo-600 border border-indigo-500/30 hover:bg-indigo-500 hover:text-white active:bg-indigo-600 transition-all font-bold min-h-[44px] sm:min-h-[44px] flex items-center justify-center whitespace-nowrap cursor-pointer"
+                                                                className="text-xs py-2 px-3 rounded-xl bg-primary/10 text-primary border border-primary/25 hover:bg-primary hover:text-on-primary transition-colors font-semibold min-h-[40px] flex items-center justify-center whitespace-nowrap cursor-pointer"
                                                             >
                                                                 Manage Roles
                                                             </button>
@@ -5729,6 +5636,9 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                     {u.name || 'N/A'}
                                                 </h4>
                                                 <p className="text-xs text-on-surface-variant truncate">{u.email}</p>
+                                                {u.role !== 'faculty' && u.registrationId && (
+                                                    <p className="text-[11px] font-semibold text-primary mt-0.5">{u.registrationId}</p>
+                                                )}
                                             </div>
                                             <div className="flex flex-col items-end gap-1 shrink-0">
                                                 <Badge variant={u.role || 'student'}>
@@ -5776,7 +5686,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <span className="text-xs text-on-surface-variant italic">View Only</span>
                                             )}
 
-                                            {!isMiniAdmin && (isSuperAdmin || userData?.role === 'admin') && (
+                                            {!isMiniAdmin && (isSuperAdmin || (userData?.role === 'admin' && u.role !== 'super_admin')) && (
                                                 <button
                                                     type="button"
                                                     onClick={(e) => {
@@ -5882,31 +5792,99 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 return (
                     <div className="space-y-6 max-w-4xl pb-24">
                         {isSuperAdmin && (
-                            <Card className="bg-surface dark:bg-surface border border-outline/20 shadow-sm">
-                                <h3 className="font-heading font-bold text-primary dark:text-primary mb-6 flex items-center gap-3 tracking-tight text-lg">
-                                    <Crown size={24} /> Super Admin Zone
-                                </h3>
-                                <div className="space-y-4">
-                                    <label className="block text-[10px] font-bold text-primary uppercase tracking-widest">
-                                        Transfer Ownership
+                            <Card className="bg-surface border border-outline space-y-6">
+                                <div className="flex items-center justify-between gap-4 flex-wrap">
+                                    <h3 className="font-heading font-bold text-primary flex items-center gap-2.5 tracking-tight text-lg">
+                                        <Crown size={22} /> Super Admin Zone
+                                    </h3>
+                                    <span className="text-xs font-semibold px-3 py-1 rounded-full bg-primary/10 text-primary border border-primary/20">
+                                        {superAdminsList.length} / {MAX_SUPER_ADMINS} Super Admins Active
+                                    </span>
+                                </div>
+
+                                {/* Current Super Admins List */}
+                                <div className="space-y-2">
+                                    <label className="block text-xs font-semibold text-on-surface-variant">
+                                        Active Super Admins (up to {MAX_SUPER_ADMINS})
                                     </label>
-                                    <div className="flex flex-col sm:flex-row gap-4">
+                                    <div className="space-y-2">
+                                        {superAdminsList.map(sa => (
+                                            <div key={sa.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-surface-container-low border border-outline">
+                                                <div className="min-w-0">
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="text-sm font-semibold text-on-surface truncate">{sa.name || 'Super Admin'}</span>
+                                                        {sa.id === user?.uid && (
+                                                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-primary/10 text-primary">You</span>
+                                                        )}
+                                                    </div>
+                                                    <p className="text-xs text-on-surface-variant truncate">{sa.email}</p>
+                                                </div>
+                                                {sa.id !== user?.uid && superAdminsList.length > 1 && (
+                                                    <Button
+                                                        variant="secondary"
+                                                        size="sm"
+                                                        onClick={() => demoteSuperAdmin(sa.id, sa.email)}
+                                                        className="text-amber-600 border-amber-500/30 hover:bg-amber-500/10 shrink-0"
+                                                    >
+                                                        Demote to Admin
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                {/* Add Super Admin (up to 3) */}
+                                <div className="space-y-2 pt-4 border-t border-outline">
+                                    <label className="block text-xs font-semibold text-on-surface-variant">
+                                        Add Super Admin ({MAX_SUPER_ADMINS - superAdminsList.length} slot{MAX_SUPER_ADMINS - superAdminsList.length === 1 ? '' : 's'} remaining)
+                                    </label>
+                                    <div className="flex flex-col sm:flex-row gap-3">
+                                        <input
+                                            type="email"
+                                            value={newSuperAdminEmail}
+                                            onChange={(e) => setNewSuperAdminEmail(e.target.value)}
+                                            placeholder="Enter user's Google sign-in email..."
+                                            disabled={superAdminsList.length >= MAX_SUPER_ADMINS}
+                                            className="flex-1 min-w-0 p-3 bg-surface-container-low border border-outline rounded-xl outline-none focus:border-primary text-sm text-on-surface disabled:opacity-50"
+                                        />
+                                        <Button
+                                            onClick={() => addSuperAdmin(newSuperAdminEmail)}
+                                            disabled={!newSuperAdminEmail.trim() || superAdminsList.length >= MAX_SUPER_ADMINS || submitting}
+                                            className="sm:w-auto w-full shrink-0"
+                                        >
+                                            Add Super Admin
+                                        </Button>
+                                    </div>
+                                    <p className="text-xs text-on-surface-variant">
+                                        The user must sign in with Google once before being promoted.
+                                    </p>
+                                </div>
+
+                                {/* Transfer Ownership */}
+                                <div className="space-y-2 pt-4 border-t border-outline">
+                                    <label className="block text-xs font-semibold text-on-surface-variant">
+                                        Transfer Your Ownership Slot
+                                    </label>
+                                    <div className="flex flex-col sm:flex-row gap-3">
                                         <input
                                             type="email"
                                             value={newOwnerEmail}
                                             onChange={(e) => setNewOwnerEmail(e.target.value)}
                                             placeholder="Enter new owner's email..."
-                                            className="flex-1 min-w-0 p-4 bg-zinc-100 dark:bg-black/40 border border-zinc-200 dark:border-primary/30 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
+                                            className="flex-1 min-w-0 p-3 bg-surface-container-low border border-outline rounded-xl outline-none focus:border-primary text-sm text-on-surface"
                                         />
                                         <Button
+                                            variant="secondary"
                                             onClick={() => transferOwnership(newOwnerEmail)}
-                                            className="py-4 px-6 sm:px-8 font-bold bg-primary dark:bg-primary text-white hover:opacity-90 shadow-md w-full sm:w-auto shrink-0"
+                                            disabled={!newOwnerEmail.trim() || submitting}
+                                            className="sm:w-auto w-full shrink-0"
                                         >
-                                            Transfer Role
+                                            Transfer Slot
                                         </Button>
                                     </div>
-                                    <p className="text-xs text-zinc-400 font-medium mt-2">
-                                        WARNING: Transferring ownership will revoke your super admin privileges immediately.
+                                    <p className="text-xs text-on-surface-variant">
+                                        Transfers your Super Admin privileges to the specified user and switches your account to Admin.
                                     </p>
                                 </div>
                             </Card>
@@ -5999,7 +5977,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <button
                                                     key={h}
                                                     onClick={() => handleToggleGroupHostel(h)}
-                                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${newGroupHostels.includes(h) ? 'bg-primary dark:bg-primary text-white border-primary dark:border-primary shadow-sm' : 'bg-zinc-100 dark:bg-black/40 text-zinc-600 dark:text-zinc-300 border-outline/20 hover:border-primary/50 dark:hover:border-primary/50 hover:text-primary dark:hover:text-white'}`}
+                                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${newGroupHostels.includes(h) ? 'bg-primary dark:bg-primary text-on-primary border-primary dark:border-primary shadow-sm' : 'bg-zinc-100 dark:bg-black/40 text-zinc-600 dark:text-zinc-300 border-outline/20 hover:border-primary/50 dark:hover:border-primary/50 hover:text-primary dark:hover:text-white'}`}
                                                 >
                                                     {newGroupHostels.includes(h) && <Check size={12} className="inline mr-1" strokeWidth={3} />} {h}
                                                 </button>
@@ -6053,7 +6031,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                 <button
                                                     key={t}
                                                     onClick={() => handleToggleGroupMessType(t)}
-                                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${newMessGroupTypes.includes(t) ? 'bg-primary dark:bg-primary text-white border-primary dark:border-primary shadow-sm' : 'bg-zinc-100 dark:bg-black/40 text-zinc-600 dark:text-zinc-300 border-outline/20 hover:border-primary/50 dark:hover:border-primary/50 hover:text-primary dark:hover:text-white'}`}
+                                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${newMessGroupTypes.includes(t) ? 'bg-primary dark:bg-primary text-on-primary border-primary dark:border-primary shadow-sm' : 'bg-zinc-100 dark:bg-black/40 text-zinc-600 dark:text-zinc-300 border-outline/20 hover:border-primary/50 dark:hover:border-primary/50 hover:text-primary dark:hover:text-white'}`}
                                                 >
                                                     {newMessGroupTypes.includes(t) && <Check size={12} className="inline mr-1" strokeWidth={3} />} {t}
                                                 </button>
@@ -6098,33 +6076,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             placeholder="Enter witty tagline..."
                                             className="flex-1 min-w-0 p-3 bg-zinc-100 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
                                         />
-                                        <Button onClick={updateTagline} disabled={!newTagline.trim()} className="w-full sm:w-auto shrink-0 bg-primary dark:bg-primary text-white hover:opacity-90 shadow-md">
+                                        <Button onClick={updateTagline} disabled={!newTagline.trim()} className="w-full sm:w-auto shrink-0 bg-primary dark:bg-primary text-on-primary hover:opacity-90 shadow-md">
                                             Update Tagline
                                         </Button>
                                     </div>
                                     <p className="text-xs text-zinc-500 font-medium mt-1">
                                         This text replaces the default subtitle displayed on the main landing and user dashboard pages.
-                                    </p>
-                                </div>
-
-                                {/* Gemini Config */}
-                                <div className="space-y-4 pt-6 border-t border-outline/20">
-                                    <label className="text-xs font-bold text-on-surface-variant dark:text-on-surface-variant uppercase tracking-widest block">Gemini AI API Key(s)</label>
-                                    <div className="flex flex-col sm:flex-row gap-3">
-                                        <input
-                                            type="password"
-                                            value={newApiKey}
-                                            onChange={(e) => setNewApiKey(e.target.value)}
-                                            placeholder="AIzaSy... or key1, key2, key3 for multiple keys"
-                                            className="flex-1 min-w-0 p-3 bg-zinc-100 dark:bg-black/40 border border-outline/20 rounded-xl outline-none focus:border-primary dark:focus:border-primary focus:ring-2 focus:ring-primary/20 text-zinc-900 text-on-surface placeholder-zinc-500 transition-colors shadow-inner"
-                                        />
-                                        <Button onClick={() => updateApiKey()} className="w-full sm:w-auto shrink-0 bg-primary dark:bg-primary text-white hover:opacity-90 shadow-md">
-                                            Save Gemini Key
-                                        </Button>
-                                    </div>
-                                    <p className="text-[11px] text-zinc-400 mt-2">
-                                        💡 Paste multiple keys separated by commas to distribute
-                                        load and avoid rate limits. A random key is picked each request.
                                     </p>
                                 </div>
 
@@ -6203,7 +6160,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             </div>
                                         ))}
                                     </div>
-                                    <Button onClick={updateTimings} className="bg-primary dark:bg-primary text-white w-full sm:w-auto px-6 sm:px-8 max-w-full font-bold">
+                                    <Button onClick={updateTimings} className="bg-primary dark:bg-primary text-on-primary w-full sm:w-auto px-6 sm:px-8 max-w-full font-bold">
                                         Save Permanent Timings
                                     </Button>
 
@@ -6264,7 +6221,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                     />
                                                 </div>
                                                 <div className="flex items-end">
-                                                    <Button onClick={addTimingOverride} className="w-full bg-primary dark:bg-primary text-white py-3">Add</Button>
+                                                    <Button onClick={addTimingOverride} className="w-full bg-primary dark:bg-primary text-on-primary py-3">Add</Button>
                                                 </div>
                                             </div>
 
@@ -6380,7 +6337,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                                     }
                                                 });
                                             }}
-                                            className="mt-2 w-full bg-primary hover:bg-primary-dark text-white font-black py-2.5"
+                                            className="mt-2 w-full bg-primary hover:bg-primary-dark text-on-primary font-black py-2.5"
                                         >
                                             Proofs Maintenance
                                         </Button>
@@ -6405,13 +6362,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 );
 
             case 'profile': {
-                const activeAdminAvatar = userData?.avatar || settings?.avatar || 'boy';
                 return (
                     <div className="w-full max-w-4xl mx-auto space-y-6 animate-fade-in mt-4 pb-24">
                         <Card className="bg-surface border border-outline p-8">
                             <div className="flex items-center justify-center flex-col text-center mb-8">
-                                <div className="w-24 h-24 rounded-full p-1 border-2 border-primary/40 relative mb-4 bg-surface-container">
-                                    <img src={getAvatarUrl(activeAdminAvatar)} alt="Avatar" className="w-full h-full object-cover rounded-full" />
+                                <div className="w-24 h-24 rounded-full p-1 border-2 border-outline relative mb-4 bg-surface-container">
+                                    <DefaultAvatar />
                                 </div>
                                 <div>
                                     <h3 className="text-3xl font-heading font-bold text-on-surface dark:text-on-surface tracking-tight">{userData?.name}</h3>
@@ -6456,39 +6412,6 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         currentTheme={settings?.theme || (settings?.darkMode ? 'dark' : 'light')}
                                         onSelectTheme={(themeId) => updateSettings?.({ theme: themeId, darkMode: themeId === 'dark' || themeId === 'apex' })}
                                     />
-                                </div>
-
-                                {/* Avatar Selection */}
-                                <div className="space-y-2 p-4 bg-surface-container-low border border-outline rounded-2xl flex flex-col items-center">
-                                    <label className="text-xs font-semibold text-on-surface-variant block mb-1">Profile Avatar</label>
-                                    <div className="flex gap-6 mt-2">
-                                        {[
-                                            { id: 'boy', label: 'Male' },
-                                            { id: 'girl', label: 'Female' }
-                                        ].map(opt => (
-                                            <button
-                                                key={opt.id}
-                                                type="button"
-                                                onClick={() => {
-                                                    updateSettings?.({ avatar: opt.id });
-                                                    if (user?.uid) {
-                                                        setDoc(doc(db, 'artifacts', appId, 'users', user.uid), {
-                                                            avatar: opt.id,
-                                                            updatedAt: new Date().toISOString()
-                                                        }, { merge: true }).catch(() => {});
-                                                    }
-                                                }}
-                                                className={`flex flex-col items-center gap-1 transition-opacity ${activeAdminAvatar === opt.id ? 'opacity-100' : 'opacity-60 hover:opacity-90'}`}
-                                            >
-                                                <span className={`w-16 h-16 rounded-full overflow-hidden border-2 transition-all ${activeAdminAvatar === opt.id ? 'border-primary ring-2 ring-primary/30 scale-105' : 'border-outline'}`}>
-                                                    <img src={getAvatarUrl(opt.id)} alt={`${opt.label} Avatar`} className="w-full h-full object-cover bg-surface-container" />
-                                                </span>
-                                                <span className={`text-xs font-semibold ${activeAdminAvatar === opt.id ? 'text-primary' : 'text-on-surface-variant'}`}>
-                                                    {opt.label}
-                                                </span>
-                                            </button>
-                                        ))}
-                                    </div>
                                 </div>
 
                                 {/* Font Scale Slider Redesign */}
@@ -7150,11 +7073,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-[40vh] overflow-y-auto pr-1">
                                     {(config?.hostels || DEFAULT_HOSTELS).map(h => (
                                         <button
+                                            type="button"
                                             key={h}
                                             onClick={() => setCommitteeModalHostel(h)}
                                             className={`p-2 rounded-lg text-xs font-bold border-2 transition-all min-h-[44px] flex items-center justify-center
                                                 ${committeeModalHostel === h
-                                                    ? 'bg-primary text-white border-primary'
+                                                    ? 'bg-primary text-on-primary border-primary'
                                                     : 'bg-zinc-50 dark:bg-black/20 text-zinc-700 text-on-surface border-outline/20 hover:border-primary'
                                                 }`}
                                         >
@@ -7181,14 +7105,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             >
                                 Close
                             </Button>
-                            {committeeModalRole && committeeModalHostel && (
+                            {(committeeModalRole === null || (committeeModalRole && committeeModalHostel)) && (
                                 <Button
                                     type="button"
                                     onClick={() => {
                                         assignCommitteeRole(
                                             committeeModalUser.id,
                                             committeeModalRole,
-                                            committeeModalHostel
+                                            committeeModalRole ? committeeModalHostel : null
                                         );
                                         setShowCommitteeModal(false);
                                         setCommitteeModalUser(null);
@@ -7199,7 +7123,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         font-black uppercase
                                         tracking-widest text-xs sm:text-sm min-h-[44px]"
                                 >
-                                    Assign Role
+                                    {committeeModalRole ? 'Assign Role' : 'Save (Remove Role)'}
                                 </Button>
                             )}
                         </div>
@@ -7225,14 +7149,42 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     setRoleActionUser(null);
                                     setShowRoleActionModal(false);
                                     setCommitteeModalUser(targetUser);
-                                    setCommitteeModalRole(null);
-                                    setCommitteeModalHostel(null);
+                                    setCommitteeModalRole(targetUser?.committeeRole || null);
+                                    setCommitteeModalHostel(targetUser?.assignedCommitteeHostel || targetUser?.hostel || null);
                                     setShowCommitteeModal(true);
                                 }}
                                 className="w-full py-3 min-h-[44px]"
                             >
                                 Committee Role
                             </Button>
+                            {isSuperAdmin && roleActionUser?.role === 'super_admin' && roleActionUser?.id !== user?.uid && superAdminsList.length > 1 && (
+                                <Button
+                                    type="button"
+                                    onClick={() => {
+                                        const targetUser = roleActionUser;
+                                        setRoleActionUser(null);
+                                        setShowRoleActionModal(false);
+                                        demoteSuperAdmin(targetUser.id, targetUser.email);
+                                    }}
+                                    className="w-full py-3 min-h-[44px] bg-amber-500 hover:bg-amber-600 text-white"
+                                >
+                                    Demote Super Admin to Admin
+                                </Button>
+                            )}
+                            {isSuperAdmin && ['admin', 'faculty', 'mini_admin'].includes(roleActionUser?.role) && superAdminsList.length < MAX_SUPER_ADMINS && (
+                                <Button
+                                    type="button"
+                                    onClick={() => {
+                                        const targetUser = roleActionUser;
+                                        setRoleActionUser(null);
+                                        setShowRoleActionModal(false);
+                                        addSuperAdmin(targetUser.email);
+                                    }}
+                                    className="w-full py-3 min-h-[44px] bg-indigo-600 hover:bg-indigo-700 text-white"
+                                >
+                                    Make Super Admin ({superAdminsList.length}/{MAX_SUPER_ADMINS})
+                                </Button>
+                            )}
                             {roleActionUser?.role === 'revoked' && (
                                 <Button
                                     type="button"
@@ -7296,6 +7248,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             setRoleActionUser(null);
                                             setShowRoleActionModal(false);
                                             setMiniAdminTargetUser(targetUser);
+                                            setMiniAdminHostels(targetUser?.assignedHostels || []);
                                             setShowMiniAdminModal(true);
                                         }}
                                         className="w-full py-3 min-h-[44px] bg-purple-500 hover:bg-purple-600 text-white"
@@ -7325,6 +7278,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             setRoleActionUser(null);
                                             setShowRoleActionModal(false);
                                             setMiniAdminTargetUser(targetUser);
+                                            setMiniAdminHostels(targetUser?.assignedHostels || []);
                                             setShowMiniAdminModal(true);
                                         }}
                                         className="w-full py-3 min-h-[44px] bg-purple-500 hover:bg-purple-600 text-white"

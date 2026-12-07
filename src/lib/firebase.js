@@ -8,6 +8,7 @@ import {
     persistentMultipleTabManager
 } from 'firebase/firestore';
 import { getMessaging, isSupported } from 'firebase/messaging';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 
 const firebaseConfig = {
     apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -37,6 +38,16 @@ const firebaseConfig = {
   export const hasValidFirebaseConfig = () => getMissingFirebaseEnvVars().length === 0;
 
 export const app = initializeApp(firebaseConfig);
+if (typeof window !== 'undefined' && import.meta.env.VITE_FIREBASE_RECAPTCHA_SITE_KEY) {
+    try {
+        initializeAppCheck(app, {
+            provider: new ReCaptchaV3Provider(import.meta.env.VITE_FIREBASE_RECAPTCHA_SITE_KEY),
+            isTokenAutoRefreshEnabled: true
+        });
+    } catch (err) {
+        console.warn('App Check initialization skipped:', err);
+    }
+}
 export const auth = getAuth(app);
 
 // Initialize Firestore with persistent local cache (multi-tab safe)
