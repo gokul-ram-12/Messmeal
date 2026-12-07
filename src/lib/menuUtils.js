@@ -121,8 +121,10 @@ export const uploadMenuBatch = async (processedMenu, targets, messTypes, userId)
 
     const types = Array.isArray(messTypes) ? messTypes : [messTypes];
 
-    targets.forEach(hostel => {
-        types.forEach(messType => {
+    targets.forEach(rawHostel => {
+        const hostel = String(rawHostel).trim().toUpperCase();
+        types.forEach(rawMessType => {
+            const messType = String(rawMessType).trim().toUpperCase();
             const docId = `${hostel}_${messType}_${processedMenu.year}_${processedMenu.monthNum}`;
             const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'menus', docId);
 

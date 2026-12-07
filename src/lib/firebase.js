@@ -58,7 +58,7 @@ export const appId = 'messmeal-default';
 // Keep messaging internal - don't export to avoid initialization issues
 let messagingInstance = null;
 
-(async () => {
+const messagingInitPromise = (async () => {
   try {
     const supported = await isSupported();
     if (supported) {
@@ -67,7 +67,9 @@ let messagingInstance = null;
   } catch (err) {
     console.warn('Messaging not supported:', err);
   }
+  return messagingInstance;
 })();
 
 // Safe exports
 export const getMessagingInstance = () => messagingInstance;
+export const ensureMessagingInstance = () => messagingInitPromise;

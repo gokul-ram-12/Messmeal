@@ -4,8 +4,8 @@
 import { getTimeMinutes, format12H } from './utils';
 import { MEAL_ORDER, DEFAULT_MEAL_TIMINGS } from './constants';
 import { getToken } from 'firebase/messaging';
-import { getMessagingInstance, db, appId } from './firebase';
-import { doc, updateDoc, arrayUnion, serverTimestamp } from 'firebase/firestore';
+import { ensureMessagingInstance, db, appId } from './firebase';
+import { doc, setDoc, arrayUnion, serverTimestamp } from 'firebase/firestore';
 
 /** ─── Permission management ─────────────────────────────── */
 
@@ -32,20 +32,35 @@ export const registerFCMToken = async (userId) => {
     if (getNotifPermission() !== 'granted') return null;
 
     try {
-        const messaging = getMessagingInstance();
+        const messaging = await ensureMessagingInstance();
         if (!messaging) return null;
+
+        let serviceWorkerRegistration;
+        if ('serviceWorker' in navigator) {
+            try {
+                // Keep FCM SW on its dedicated scope so it does not replace the PWA /sw.js
+                serviceWorkerRegistration = await navigator.serviceWorker.register(
+                    '/firebase-messaging-sw.js',
+                    { scope: '/firebase-cloud-messaging-push-scope' }
+                );
+            } catch (swErr) {
+                console.warn("FCM service worker registration note:", swErr?.message || swErr);
+            }
+        }
 
         const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
         const token = await getToken(messaging, {
-            vapidKey: vapidKey || undefined
+            ...(vapidKey ? { vapidKey } : {}),
+            ...(serviceWorkerRegistration ? { serviceWorkerRegistration } : {})
         });
 
         if (token) {
             // Store token in student document in Firestore for backend push triggers
-            await updateDoc(doc(db, 'artifacts', appId, 'users', userId), {
+            await setDoc(doc(db, 'artifacts', appId, 'users', userId), {
+                fcmToken: token,
                 fcmTokens: arrayUnion(token),
                 lastTokenSync: serverTimestamp()
-            });
+            }, { merge: true });
             return token;
         }
     } catch (err) {

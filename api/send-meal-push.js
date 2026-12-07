@@ -30,7 +30,7 @@ export default async function handler(req, res) {
 
   try {
     const db = admin.firestore();
-    const appId = process.env.VITE_FIREBASE_APP_ID || 'default-app-id';
+    const appId = process.env.MESSMEAL_APP_ID || 'messmeal-default';
 
     // Determine current meal in IST
     const now = new Date();
@@ -41,19 +41,25 @@ export default async function handler(req, res) {
     const timeInMin = hour * 60 + minute;
 
     let mealType = 'Meal';
-    if (timeInMin >= 420 && timeInMin < 600) mealType = 'Breakfast';
-    else if (timeInMin >= 720 && timeInMin < 900) mealType = 'Lunch';
-    else if (timeInMin >= 990 && timeInMin < 1110) mealType = 'Snacks';
-    else if (timeInMin >= 1140 && timeInMin < 1320) mealType = 'Dinner';
+    if (timeInMin >= 405 && timeInMin < 630) mealType = 'Breakfast';      // ~7:00 AM IST
+    else if (timeInMin >= 705 && timeInMin < 900) mealType = 'Lunch';     // ~12:00 PM IST
+    else if (timeInMin >= 945 && timeInMin < 1110) mealType = 'Snacks';   // ~4:00 PM IST
+    else if (timeInMin >= 1125 && timeInMin < 1320) mealType = 'Dinner';  // ~7:00 PM IST
 
     // Fetch active FCM tokens from all users
     const usersSnapshot = await db.collection('artifacts').doc(appId).collection('users').get();
     const tokens = new Set();
 
-    usersSnapshot.forEach(doc => {
-      const data = doc.data();
-      if (data.fcmToken && typeof data.fcmToken === 'string') {
-        tokens.add(data.fcmToken);
+    usersSnapshot.forEach(docSnap => {
+      const data = docSnap.data();
+      if (data?.notifPrefs?.mealNotif === false) return;
+      if (Array.isArray(data.fcmTokens)) {
+        data.fcmTokens.forEach(t => {
+          if (typeof t === 'string' && t.trim()) tokens.add(t.trim());
+        });
+      }
+      if (data.fcmToken && typeof data.fcmToken === 'string' && data.fcmToken.trim()) {
+        tokens.add(data.fcmToken.trim());
       }
     });
 

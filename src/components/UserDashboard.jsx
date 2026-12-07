@@ -17,7 +17,7 @@ import { MenuGrid } from './MenuGrid';
 import { FoodLimitsView } from './FoodLimitsView';
 import { ProfileSetupScreen } from './ProfileSetup';
 import { SuccessModal } from './ui/SuccessModal';
-import { callGemini, getMealStatus, getTimeMinutes, compressImage } from '../lib/utils';
+import { callGemini, getMealStatus, getTimeMinutes, compressImage, extractStudentRegNo, isFacultyAccount, getAvatarUrl } from '../lib/utils';
 import { DEFAULT_MEAL_TIMINGS, MEAL_ORDER, DEFAULT_RATING_WINDOW, DEFAULT_TAGLINE, MEAL_ACCENTS } from '../lib/constants';
 import { UnifiedFeedbackModal } from './UnifiedFeedbackModal';
 import { CommitteeChecklist } from './CommitteeChecklist';
@@ -170,12 +170,15 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
     const [submittingMeal, setSubmittingMeal] = useState(null);
     const [submittingAll, setSubmittingAll] = useState(false);
     const [ratingComments, setRatingComments] = useState({});
-    const [editRegId, setEditRegId] = useState(
-        userData?.registrationId || ''
-    );
-    const [regIdError, setRegIdError] = useState('');
     const [showTour, setShowTour] = useState(false);
     const [tourStep, setTourStep] = useState(0);
+
+    const isFaculty = isFacultyAccount(userData, user?.email);
+    const resolvedStudentRegNo = useMemo(
+        () => (!isFaculty ? (extractStudentRegNo(user?.email || userData?.email) || userData?.registrationId || '') : ''),
+        [isFaculty, user?.email, userData?.email, userData?.registrationId]
+    );
+    const activeAvatar = userData?.avatar || settings?.avatar || 'boy';
 
     // ── In-app notification bell ──────────────────────────────────────────
     const [inAppNotifs, setInAppNotifs] = useState(() => {
@@ -190,7 +193,6 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
     });
     const [showNotifPanel, setShowNotifPanel] = useState(false);
 
-    const isFaculty = userData?.role === 'faculty';
     const theme = isFaculty ? 'purple' : settings?.theme || 'blue';
 
     const saveNotifs = (notifs) => {
@@ -270,13 +272,11 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                 label: 'Mess Type',
                 done: !!userData.messType
             },
-            {
+            ...(!isFaculty ? [{
                 key: 'registrationId',
-                label: userData.role === 'faculty'
-                    ? 'Employee ID'
-                    : 'Registration Number',
-                done: !!userData.registrationId?.trim()
-            },
+                label: 'Registration Number',
+                done: !!(resolvedStudentRegNo || userData.registrationId?.trim())
+            }] : []),
             {
                 key: 'avatar',
                 label: 'Avatar',
@@ -291,7 +291,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
             .filter(f => !f.done)
             .map(f => f.label);
         return { percent, missing };
-    }, [userData]);
+    }, [userData, isFaculty, resolvedStudentRegNo]);
 
     useEffect(() => {
         if (!user?.uid) return;
@@ -520,12 +520,16 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
         }
     }, [user, systemNotifPermission]);
 
-    // Sync registration ID when userData changes
+    // Auto-sync extracted student registration number if missing in Firestore
     useEffect(() => {
-        if (userData?.registrationId) {
-            setEditRegId(userData.registrationId);
+        if (!user?.uid || !userData || isFaculty) return;
+        const autoReg = extractStudentRegNo(user?.email || userData?.email);
+        if (autoReg && userData.registrationId !== autoReg) {
+            setDoc(doc(db, 'artifacts', appId, 'users', user.uid), {
+                registrationId: autoReg
+            }, { merge: true }).catch(() => {});
         }
-    }, [userData?.registrationId]);
+    }, [user?.uid, user?.email, userData, isFaculty]);
 
     // ── Midnight ratings lock: lock previous day ratings at new day (00:00) ──
     useEffect(() => {
@@ -554,39 +558,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
         return () => document.removeEventListener('click', handler);
     }, [showNotifPanel]);
 
-    const saveRegId = async () => {
-        const val = editRegId.trim().toUpperCase();
-        if (userData?.role !== 'faculty') {
-            if (!val) {
-                setRegIdError(
-                    'Registration number is required.'
-                );
-                return;
-            }
-            if (val.length < 9) {
-                setRegIdError(
-                    'Registration number must be at least 9 digits/characters.'
-                );
-                return;
-            }
-        } else {
-            if (!val) {
-                setRegIdError('Employee ID is required.');
-                return;
-            }
-        }
-        try {
-            await updateDoc(
-                doc(db, 'artifacts', appId,
-                    'users', user.uid),
-                { registrationId: val }
-            );
-            toast.success('Registration ID saved!');
-            setRegIdError('');
-        } catch {
-            toast.error('Failed to save. Please try again.');
-        }
-    };
+    // Student registration numbers are auto-extracted from institutional email
 
     const submitMealRating = async (meal) => {
         if (isSubmittingRef.current) return;
@@ -624,10 +596,10 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
 
             await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'ratings'), {
                 studentId: user.uid,
-                registrationId: userData?.registrationId || '',
+                registrationId: isFaculty ? '' : (resolvedStudentRegNo || userData?.registrationId || ''),
                 studentName: userData.name,
                 hostel: userData.hostel,
-                studyingYear: userData?.studyingYear || '',
+                studyingYear: isFaculty ? '' : (userData?.studyingYear || ''),
                 messType: userData.messType,
                 date: selectedDate,
                 mealType: meal,
@@ -708,11 +680,11 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
         try {
             await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'proofs'), {
                 studentId: user.uid,
-                registrationId: userData?.registrationId || '',
+                registrationId: isFaculty ? '' : (resolvedStudentRegNo || userData?.registrationId || ''),
                 studentName: userData.name,
                 hostel: userData.hostel?.trim().toUpperCase() || '',
                 messType: userData.messType?.trim().toUpperCase() || '',
-                studyingYear: userData?.studyingYear || '',
+                studyingYear: isFaculty ? '' : (userData?.studyingYear || ''),
                 date: complaintDate,
                 session: complaintSession,
                 description: complaintText,
@@ -769,11 +741,25 @@ Keep the health tip short, practical and encouraging.`;
     const updateProfile = async (updates) => {
         try {
             setShowBouncingLogo(true);
-            await setDoc(doc(db, 'artifacts', appId, 'users', user.uid), { ...updates, updatedAt: serverTimestamp() }, { merge: true });
+            const safeUpdates = { ...updates };
+            delete safeUpdates.role;
+            delete safeUpdates.approved;
+            delete safeUpdates.adminApproved;
+            delete safeUpdates.createdAt;
+            if (isFaculty) {
+                delete safeUpdates.registrationId;
+                delete safeUpdates.studyingYear;
+            }
+            await setDoc(doc(db, 'artifacts', appId, 'users', user.uid), { ...safeUpdates, updatedAt: serverTimestamp() }, { merge: true });
+            if (safeUpdates.avatar) {
+                updateSettings?.({ avatar: safeUpdates.avatar });
+            }
             toast.success("Profile updated!");
         } catch (e) {
             console.error("User profile update failed:", e);
+            setShowBouncingLogo(false);
             toast.error("Failed to update profile. Please try again.");
+            throw e;
         }
     };
 
@@ -813,7 +799,7 @@ Keep the health tip short, practical and encouraging.`;
                     toast.error("Profile updates are disabled while pending approval.");
                     return;
                 }
-                updateProfile(data);
+                return updateProfile(data);
             }}
             theme={theme}
             config={config}
@@ -838,8 +824,7 @@ Keep the health tip short, practical and encouraging.`;
                                     <span className="font-brand-mess font-bold text-primary">Mess</span>
                                     <span className="font-brand-meal text-primary dark:text-primary">Meal</span>
                                 </h1>
-                                <p className="inline-block text-[7px] font-black uppercase tracking-[0.15em] text-primary bg-primary/10 px-1.5 py-0.4 rounded -mt-0.5 opacity-100 leading-none">eat on time be on time</p>
-                                <p className="text-[10px] text-on-surface-variant font-medium hidden xs:block sm:block truncate max-w-[120px] sm:max-w-none">{userData?.hostel} · {userData?.messType}</p>
+                                <p className="text-[11px] text-on-surface-variant font-medium truncate max-w-[160px] sm:max-w-none">{userData?.hostel} · {userData?.messType}</p>
                             </div>
                         </div>
                     </div>
@@ -1083,25 +1068,6 @@ Keep the health tip short, practical and encouraging.`;
                             ⏳ Admin access request pending approval...
                         </p>
                     </motion.div>
-                )}
-
-                {userData && !userData.registrationId && (
-                    <div className="w-full bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-center justify-between gap-4 mb-4">
-                        <div className="flex items-center gap-3">
-                            <AlertTriangle size={18} className="text-amber-500 flex-shrink-0" />
-                            <p className="text-sm font-bold text-amber-700 dark:text-amber-400">
-                                Please add your{' '}
-                                {userData.role === 'faculty' ? 'Employee ID' : 'Registration Number'}{' '}
-                                to complete your profile.
-                            </p>
-                        </div>
-                        <button
-                            onClick={() => setShowProfileEdit(true)}
-                            className="text-xs font-black text-amber-600 dark:text-amber-400 uppercase tracking-widest bg-amber-500/20 px-3 py-1.5 rounded-xl hover:bg-amber-500/30 transition-colors flex-shrink-0"
-                        >
-                            Add Now
-                        </button>
-                    </div>
                 )}
 
                 {activeTab === 'menu' && (
@@ -1730,9 +1696,8 @@ Keep the health tip short, practical and encouraging.`;
 
                         <Card>
                             <div className="flex items-center justify-center flex-col text-center mb-8">
-                                <div className="w-24 h-24 rounded-full p-1 border-2 border-primary/50 relative mb-4 shadow-sm">
-                                    <div className="absolute inset-0 border-2 border-primary rounded-full animate-[spin_4s_linear_infinite] border-t-transparent border-l-transparent"></div>
-                                    <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=${settings?.avatar || userData?.avatar || 'boy'}`} alt="Avatar" className="w-full h-full object-cover rounded-full bg-black/20" />
+                                <div className="w-24 h-24 rounded-full p-1 border-2 border-primary/40 relative mb-4 shadow-sm bg-surface-container">
+                                    <img src={getAvatarUrl(activeAvatar)} alt="Avatar" className="w-full h-full object-cover rounded-full" />
                                 </div>
                                 <div>
                                     <h3 className="text-3xl font-heading font-bold text-on-surface tracking-tight">{userData?.name}</h3>
@@ -1781,61 +1746,18 @@ Keep the health tip short, practical and encouraging.`;
                                         update your profile.
                                     </p>
                                 )}
-                                {userData?.role === 'student' && userData?.studyingYear && (
-                                    <div className="flex justify-between p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">
-                                        <span className="text-sm font-bold text-mid uppercase tracking-widest">Studying Year</span>
-                                        <span className="text-sm font-semibold text-on-surface">{userData?.studyingYear} Year</span>
+                                {!isFaculty && resolvedStudentRegNo && (
+                                    <div className="flex justify-between p-4 bg-surface-container-low border border-outline rounded-2xl">
+                                        <span className="text-sm font-semibold text-on-surface-variant">Registration Number</span>
+                                        <span className="text-sm font-semibold text-on-surface tracking-wide">{resolvedStudentRegNo}</span>
                                     </div>
                                 )}
-
-                                <div className="space-y-2 pt-2">
-                                    <label className="block text-[10px] font-black
-                                        text-on-surface-variant uppercase
-                                        tracking-widest ml-1">
-                                        {userData?.role === 'faculty'
-                                            ? 'Employee ID' : 'Registration Number'}
-                                    </label>
-                                    <div className="flex gap-3">
-                                        <input
-                                            type="text"
-                                            value={editRegId}
-                                            onChange={(e) => {
-                                                setEditRegId(
-                                                    e.target.value.toUpperCase()
-                                                );
-                                                setRegIdError('');
-                                            }}
-                                            placeholder={userData?.role === 'faculty'
-                                                ? 'e.g. EMP1234'
-                                                : 'e.g. 23BCEXXXXX'}
-                                            className="flex-1 min-w-0 p-3 bg-zinc-100
-                                                dark:bg-black/40 border border-zinc-200
-                                                dark:border-white/10 rounded-xl outline-none
-                                                focus:border-primary focus:ring-2
-                                                focus:ring-primary/20 text-on-surface font-bold
-                                                transition-colors"
-                                        />
-                                        <Button
-                                            onClick={saveRegId}
-                                            className="px-5 py-3 text-xs font-black
-                                                uppercase tracking-widest shrink-0"
-                                        >
-                                            Save
-                                        </Button>
+                                {!isFaculty && userData?.studyingYear && (
+                                    <div className="flex justify-between p-4 bg-surface-container-low border border-outline rounded-2xl">
+                                        <span className="text-sm font-semibold text-on-surface-variant">Year of Study</span>
+                                        <span className="text-sm font-semibold text-on-surface">Year {userData?.studyingYear}</span>
                                     </div>
-                                    {regIdError && (
-                                        <p className="text-[11px] text-red-500 font-bold ml-1">
-                                            {regIdError}
-                                        </p>
-                                    )}
-                                    {userData?.role !== 'faculty' && (
-                                        <p className="text-[10px] text-zinc-400
-                                            font-medium italic ml-1">
-                                            Format: 23BCEXXXXX
-                                            (2 digits + 3 letters + 4-5 digits)
-                                        </p>
-                                    )}
-                                </div>
+                                )}
                             </div>
 
                             <div className="space-y-4 mt-8 pt-6 border-t border-black/10 dark:border-white/10">
@@ -1866,21 +1788,35 @@ Keep the health tip short, practical and encouraging.`;
                                 </div>
 
                                 {/* Avatar Selection */}
-                                <div className="space-y-2 p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl flex flex-col items-center shadow-sm">
-                                    <label className="text-xs font-bold text-mid uppercase tracking-widest block mb-1">Avatar Selection</label>
+                                <div className="space-y-2 p-4 bg-surface-container-low border border-outline rounded-2xl flex flex-col items-center">
+                                    <label className="text-xs font-semibold text-on-surface-variant block mb-1">Profile Avatar</label>
                                     <div className="flex gap-6 mt-2">
-                                        <button
-                                            onClick={() => updateSettings?.({ avatar: 'boy' })}
-                                            className={`w-16 h-16 rounded-full transition-all duration-300 ${settings?.avatar === 'boy' ? 'ring-4 ring-primary ring-offset-2 ring-offset-page scale-110 shadow-glow' : 'opacity-50 hover:opacity-100 grayscale hover:grayscale-0'}`}
-                                        >
-                                            <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=boy`} alt="Boy Avatar" className="w-full h-full object-cover rounded-full bg-slate-100 dark:bg-slate-700" />
-                                        </button>
-                                        <button
-                                            onClick={() => updateSettings?.({ avatar: 'girl' })}
-                                            className={`w-16 h-16 rounded-full transition-all duration-300 ${settings?.avatar === 'girl' ? 'ring-4 ring-primary ring-offset-2 ring-offset-page scale-110 shadow-glow' : 'opacity-50 hover:opacity-100 grayscale hover:grayscale-0'}`}
-                                        >
-                                            <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=girl`} alt="Girl Avatar" className="w-full h-full object-cover rounded-full bg-slate-100 dark:bg-slate-700" />
-                                        </button>
+                                        {[
+                                            { id: 'boy', label: 'Male' },
+                                            { id: 'girl', label: 'Female' }
+                                        ].map(opt => (
+                                            <button
+                                                key={opt.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    updateSettings?.({ avatar: opt.id });
+                                                    if (user?.uid) {
+                                                        setDoc(doc(db, 'artifacts', appId, 'users', user.uid), {
+                                                            avatar: opt.id,
+                                                            updatedAt: new Date().toISOString()
+                                                        }, { merge: true }).catch(() => {});
+                                                    }
+                                                }}
+                                                className={`flex flex-col items-center gap-1 transition-opacity ${activeAvatar === opt.id ? 'opacity-100' : 'opacity-60 hover:opacity-90'}`}
+                                            >
+                                                <span className={`w-16 h-16 rounded-full overflow-hidden border-2 transition-all ${activeAvatar === opt.id ? 'border-primary ring-2 ring-primary/30 scale-105' : 'border-outline'}`}>
+                                                    <img src={getAvatarUrl(opt.id)} alt={`${opt.label} Avatar`} className="w-full h-full object-cover bg-surface-container" />
+                                                </span>
+                                                <span className={`text-xs font-semibold ${activeAvatar === opt.id ? 'text-primary' : 'text-on-surface-variant'}`}>
+                                                    {opt.label}
+                                                </span>
+                                            </button>
+                                        ))}
                                     </div>
                                 </div>
 

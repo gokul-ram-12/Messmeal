@@ -62,7 +62,8 @@ service cloud.firestore {
               resource == null &&
               request.resource.data.keys().hasOnly([
                 'email', 'name', 'role', 'approved', 'adminApproved', 'createdAt',
-                'hostel', 'messType', 'avatar', 'registrationId', 'studyingYear', 'updatedAt'
+                'hostel', 'messType', 'avatar', 'registrationId', 'studyingYear', 'updatedAt',
+                'fcmToken', 'fcmTokens', 'lastTokenSync'
               ])
             ) ||
             (
@@ -70,9 +71,9 @@ service cloud.firestore {
               (
                 (
                   request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                    'name', 'registrationId', 'hostel', 'messType', 'fcmToken', 'lastTokenUpdate',
-                    'avatar', 'bio', 'lastSeenAt', 'updatedAt', 'studyingYear',
-                    'lastActive', 'isOnline', 'email', 'adminRequested'
+                    'name', 'registrationId', 'hostel', 'messType', 'fcmToken', 'fcmTokens',
+                    'lastTokenUpdate', 'lastTokenSync', 'avatar', 'bio', 'lastSeenAt',
+                    'updatedAt', 'studyingYear', 'lastActive', 'isOnline', 'email', 'adminRequested'
                   ]) &&
                   !request.resource.data.diff(resource.data).affectedKeys().hasAny([
                     'role', 'approved', 'adminApproved', 'assignedHostels', 'committeeRole',

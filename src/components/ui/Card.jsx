@@ -10,11 +10,11 @@ export const Card = ({ children, className = '', hover = false, onClick }) => {
             onClick={onClick}
             className={`
                 bg-surface text-on-surface 
-                rounded-2xl border border-outline/30 
-                shadow-card p-4 sm:p-6 
-                w-full max-w-full overflow-hidden box-border
-                transition-all duration-200
-                ${hover ? 'hover:shadow-card-md hover:border-outline cursor-pointer' : ''}
+                rounded-2xl border border-outline 
+                shadow-sm p-4 sm:p-6 
+                w-full max-w-full box-border
+                transition-colors duration-200
+                ${hover ? 'hover:border-outline-strong cursor-pointer' : ''}
                 ${className}
             `}
         >

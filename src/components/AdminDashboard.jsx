@@ -14,6 +14,7 @@ import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { toast } from 'react-hot-toast';
 import { parseMenuXLSX, uploadMenuBatch } from '../lib/menuUtils';
+import { getAvatarUrl } from '../lib/utils';
 
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
@@ -2400,7 +2401,15 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
     const updateAdminProfile = async (updates) => {
         try {
             setShowBouncingLogo(true);
-            await setDoc(doc(db, 'artifacts', appId, 'users', user.uid), { ...updates, updatedAt: serverTimestamp() }, { merge: true });
+            const safeUpdates = { ...updates };
+            delete safeUpdates.role;
+            delete safeUpdates.approved;
+            delete safeUpdates.adminApproved;
+            delete safeUpdates.createdAt;
+            await setDoc(doc(db, 'artifacts', appId, 'users', user.uid), { ...safeUpdates, updatedAt: serverTimestamp() }, { merge: true });
+            if (safeUpdates.avatar) {
+                updateSettings?.({ avatar: safeUpdates.avatar });
+            }
             toast.success("Profile updated!");
         } catch (e) {
             console.error("Admin profile update failed:", e);
@@ -2934,10 +2943,10 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             'Name': u.name || '',
             'Email': u.email || '',
             'Role': u.role || '',
-            'Registration ID': u.registrationId || '',
+            'Registration ID': u.role === 'faculty' ? '' : (u.registrationId || ''),
             'Hostel': u.hostel || '',
             'Mess Type': u.messType || '',
-            'Studying Year': u.studyingYear || '',
+            'Studying Year': u.role === 'faculty' ? '' : (u.studyingYear || ''),
             'Committee Role': u.committeeRole
                 ? COMMITTEE_ROLES[u.committeeRole] || ''
                 : '',
@@ -3523,7 +3532,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             case 'menus':
                 return (
                     <div className="space-y-8 max-w-4xl">
-                        <Card className="bg-surface border border-outline/30 shadow-card">
+                        <Card className="bg-surface border border-outline overflow-visible">
                             <div className="flex items-center gap-3 mb-2">
                                 <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
                                     <FileSpreadsheet size={20} />
@@ -6395,14 +6404,14 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                     </div>
                 );
 
-            case 'profile':
+            case 'profile': {
+                const activeAdminAvatar = userData?.avatar || settings?.avatar || 'boy';
                 return (
                     <div className="w-full max-w-4xl mx-auto space-y-6 animate-fade-in mt-4 pb-24">
-                        <Card className="bg-surface dark:bg-surface border border-outline/20 shadow-sm p-8">
+                        <Card className="bg-surface border border-outline p-8">
                             <div className="flex items-center justify-center flex-col text-center mb-8">
-                                <div className="w-24 h-24 rounded-full p-1 border-2 border-primary dark:border-primary relative mb-4 shadow-sm">
-                                    <div className="absolute inset-0 border-2 border-primary dark:border-primary rounded-full animate-[spin_4s_linear_infinite] border-t-transparent border-l-transparent"></div>
-                                    <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=${settings?.avatar || userData?.avatar || 'boy'}`} alt="Avatar" className="w-full h-full object-cover rounded-full bg-zinc-100 dark:bg-black/40" />
+                                <div className="w-24 h-24 rounded-full p-1 border-2 border-primary/40 relative mb-4 bg-surface-container">
+                                    <img src={getAvatarUrl(activeAdminAvatar)} alt="Avatar" className="w-full h-full object-cover rounded-full" />
                                 </div>
                                 <div>
                                     <h3 className="text-3xl font-heading font-bold text-on-surface dark:text-on-surface tracking-tight">{userData?.name}</h3>
@@ -6450,21 +6459,35 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                 </div>
 
                                 {/* Avatar Selection */}
-                                <div className="space-y-2 p-4 bg-surface-container dark:bg-black/20 border border-outline/20 rounded-2xl flex flex-col items-center">
-                                    <label className="text-xs font-bold text-on-surface-variant dark:text-on-surface-variant uppercase tracking-widest block mb-1">Avatar Selection</label>
+                                <div className="space-y-2 p-4 bg-surface-container-low border border-outline rounded-2xl flex flex-col items-center">
+                                    <label className="text-xs font-semibold text-on-surface-variant block mb-1">Profile Avatar</label>
                                     <div className="flex gap-6 mt-2">
-                                        <button
-                                            onClick={() => updateSettings?.({ avatar: 'boy' })}
-                                            className={`w-16 h-16 rounded-full transition-all duration-300 ${settings?.avatar === 'boy' ? 'ring-4 ring-primary dark:ring-primary ring-offset-2 dark:ring-offset-black scale-110 shadow-lg' : 'opacity-50 hover:opacity-100 grayscale hover:grayscale-0'}`}
-                                        >
-                                            <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=boy`} alt="Boy Avatar" className="w-full h-full object-cover rounded-full bg-zinc-200 dark:bg-zinc-800" />
-                                        </button>
-                                        <button
-                                            onClick={() => updateSettings?.({ avatar: 'girl' })}
-                                            className={`w-16 h-16 rounded-full transition-all duration-300 ${settings?.avatar === 'girl' ? 'ring-4 ring-primary dark:ring-primary ring-offset-2 dark:ring-offset-black scale-110 shadow-lg' : 'opacity-50 hover:opacity-100 grayscale hover:grayscale-0'}`}
-                                        >
-                                            <img src={`https://api.dicebear.com/7.x/adventurer/svg?seed=girl`} alt="Girl Avatar" className="w-full h-full object-cover rounded-full bg-zinc-200 dark:bg-zinc-800" />
-                                        </button>
+                                        {[
+                                            { id: 'boy', label: 'Male' },
+                                            { id: 'girl', label: 'Female' }
+                                        ].map(opt => (
+                                            <button
+                                                key={opt.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    updateSettings?.({ avatar: opt.id });
+                                                    if (user?.uid) {
+                                                        setDoc(doc(db, 'artifacts', appId, 'users', user.uid), {
+                                                            avatar: opt.id,
+                                                            updatedAt: new Date().toISOString()
+                                                        }, { merge: true }).catch(() => {});
+                                                    }
+                                                }}
+                                                className={`flex flex-col items-center gap-1 transition-opacity ${activeAdminAvatar === opt.id ? 'opacity-100' : 'opacity-60 hover:opacity-90'}`}
+                                            >
+                                                <span className={`w-16 h-16 rounded-full overflow-hidden border-2 transition-all ${activeAdminAvatar === opt.id ? 'border-primary ring-2 ring-primary/30 scale-105' : 'border-outline'}`}>
+                                                    <img src={getAvatarUrl(opt.id)} alt={`${opt.label} Avatar`} className="w-full h-full object-cover bg-surface-container" />
+                                                </span>
+                                                <span className={`text-xs font-semibold ${activeAdminAvatar === opt.id ? 'text-primary' : 'text-on-surface-variant'}`}>
+                                                    {opt.label}
+                                                </span>
+                                            </button>
+                                        ))}
                                     </div>
                                 </div>
 
@@ -6561,6 +6584,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         </Card>
                     </div>
                 );
+            }
 
             default:
                 return null;

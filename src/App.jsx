@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged, signInWithEmailAndPassword } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
-import { auth, db, appId, getMessagingInstance, getMissingFirebaseEnvVars, hasValidFirebaseConfig } from './lib/firebase';
-import { getToken } from 'firebase/messaging';
+import { auth, db, appId, getMissingFirebaseEnvVars, hasValidFirebaseConfig } from './lib/firebase';
+import { registerFCMToken } from './lib/notificationService';
 import { INITIAL_SUPER_ADMIN_EMAIL, SUPER_ADMIN_EMAILS, WHITELISTED_EMAILS } from './lib/constants';
+import { extractStudentRegNo, isFacultyAccount } from './lib/utils';
 import { Toaster, toast } from 'react-hot-toast';
 import { Shield } from 'lucide-react';
 
@@ -280,32 +281,17 @@ const App = () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [user]);
 
-  // Request FCM Token
+  // Sync FCM Token once per login when notification permission is already granted
+  const hasUserData = Boolean(userData);
   useEffect(() => {
-    if (user && userData && !userData.fcmToken) {
-      const requestPermission = async () => {
-        try {
-          const messagingInstance = getMessagingInstance();
-          if (!messagingInstance) return; // Messaging not available
-          
-          const permission = await Notification.requestPermission();
-          if (permission === 'granted') {
-            const token = await getToken(messagingInstance);
-            if (token) {
-              await setDoc(doc(db, 'artifacts', appId, 'users', user.uid), { fcmToken: token }, { merge: true });
-            }
-          }
-        } catch (error) {
-          console.error("Error getting FCM token:", error);
-        }
-      };
-      requestPermission();
+    if (user?.uid && hasUserData && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      registerFCMToken(user.uid);
     }
-  }, [user, userData]);
+  }, [user?.uid, hasUserData]);
 
   // Track user activity for real-time online status
   useEffect(() => {
-    if (!user?.uid) return;
+    if (!user?.uid || !hasUserData) return;
 
     const updateActivity = async () => {
       try {
@@ -321,7 +307,7 @@ const App = () => {
     const interval = setInterval(updateActivity, 3 * 60 * 1000); // Every 3 minutes
 
     return () => clearInterval(interval);
-  }, [user?.uid]);
+  }, [user?.uid, hasUserData]);
 
   const loginWithEmail = async (email, password) => {
     setAuthError(null);
@@ -435,14 +421,21 @@ const App = () => {
         if (isSuperAdminEmail) role = 'super_admin';
         else if (isFacultyDomain) role = 'faculty';
 
-        await setDoc(userRef, {
+        const initialDoc = {
           email,
           name: result.user.displayName || email.split('@')[0],
           role,
           approved: true,
           adminApproved: false,
           createdAt: new Date().toISOString()
-        });
+        };
+
+        if (role === 'student') {
+          const autoRegNo = extractStudentRegNo(email);
+          if (autoRegNo) initialDoc.registrationId = autoRegNo;
+        }
+
+        await setDoc(userRef, initialDoc);
         toast.success('Account created! Welcome.');
 
         // Set view mode based on role and intendedRole validation
@@ -461,6 +454,13 @@ const App = () => {
 
         if (!existingData.email) {
             await updateDoc(userRef, { email });
+        }
+
+        if (isStudentDomain && !existingData.registrationId) {
+            const autoRegNo = extractStudentRegNo(email);
+            if (autoRegNo) {
+                await updateDoc(userRef, { registrationId: autoRegNo });
+            }
         }
 
         // Fix wrong role for existing users
@@ -548,19 +548,39 @@ const App = () => {
   const handleProfileComplete = async (profileData) => {
     let updatePayload = null;
     try {
+      const userRef = doc(db, 'artifacts', appId, 'users', user.uid);
+      const existingSnap = await getDoc(userRef);
+      const existingDoc = existingSnap.exists() ? existingSnap.data() : null;
+      const resolvedEmail = String(user?.email || existingDoc?.email || userData?.email || '').trim().toLowerCase();
+      const facultyUser = isFacultyAccount(existingDoc || userData, resolvedEmail);
+
       const rawPayload = {
-        name: String(profileData.name || user?.displayName || user?.email?.split('@')[0] || '').trim(),
-        email: String(user?.email || userData?.email || '').trim().toLowerCase(),
-        role: userData?.role || 'student',
-        approved: true,
-        adminApproved: Boolean(userData?.adminApproved),
+        name: String(profileData.name || user?.displayName || resolvedEmail.split('@')[0] || '').trim(),
+        email: resolvedEmail,
         hostel: String(profileData.hostel || '').trim().toUpperCase(),
         messType: String(profileData.messType || '').trim().toUpperCase(),
-        avatar: profileData.avatar || 'boy',
-        registrationId: String(profileData.registrationId || '').trim().toUpperCase(),
-        studyingYear: String(profileData.studyingYear || '1'),
+        avatar: profileData.avatar === 'girl' ? 'girl' : 'boy',
         updatedAt: new Date().toISOString()
       };
+
+      if (!facultyUser) {
+        const autoRegNo = extractStudentRegNo(resolvedEmail);
+        const resolvedRegId = String(autoRegNo || profileData.registrationId || existingDoc?.registrationId || '').trim().toUpperCase();
+        if (resolvedRegId) {
+          rawPayload.registrationId = resolvedRegId;
+        }
+        rawPayload.studyingYear = String(profileData.studyingYear || existingDoc?.studyingYear || '1');
+      }
+
+      // Only include role/approval fields when creating a brand-new document;
+      // Firestore rules block modifying protected keys on existing docs.
+      if (!existingSnap.exists()) {
+        const derivedRole = facultyUser ? 'faculty' : 'student';
+        rawPayload.role = derivedRole;
+        rawPayload.approved = true;
+        rawPayload.adminApproved = false;
+        rawPayload.createdAt = new Date().toISOString();
+      }
 
       // Strip any undefined or null values to prevent Firestore assertion errors
       updatePayload = {};
@@ -576,11 +596,10 @@ const App = () => {
         return;
       }
 
-      console.log('Updating profile with payload:', updatePayload);
-      const userRef = doc(db, 'artifacts', appId, 'users', user.uid);
       await setDoc(userRef, updatePayload, { merge: true });
+      updateSettings({ avatar: updatePayload.avatar });
+      setUserData(prev => ({ ...(prev || {}), ...updatePayload }));
       toast.success("Profile saved!");
-      console.log('Profile saved successfully');
     } catch (error) {
       console.error('Failed to save profile. Payload:', updatePayload);
       console.error('Error details:', error);
@@ -638,6 +657,7 @@ const App = () => {
                 onEmailLogin={loginWithEmail}
                 loading={actionLoading}
                 error={authError}
+                config={config}
               />
             ) : /* 2. Non-VIT email hard block */
             isBlocked ? (

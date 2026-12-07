@@ -103,4 +103,60 @@ export const compressImage = (file, maxDim = 1200, quality = 0.85) => {
     });
 };
 
+/**
+ * Extracts student registration number (9-10 alphanumeric characters between first '.' and '@')
+ * from a VIT-AP student email, e.g. gokul.23bce7451@vitapstudent.ac.in -> 23BCE7451.
+ */
+export const extractStudentRegNo = (email) => {
+    if (!email || typeof email !== 'string') return '';
+    const trimmed = email.trim().toLowerCase();
+    const atIndex = trimmed.indexOf('@');
+    if (atIndex <= 0) return '';
+    const domain = trimmed.slice(atIndex + 1);
+    if (domain !== 'vitapstudent.ac.in') return '';
+
+    const localPart = trimmed.slice(0, atIndex);
+    const firstDotIndex = localPart.indexOf('.');
+    if (firstDotIndex === -1) return '';
+
+    const afterFirstDot = localPart.slice(firstDotIndex + 1).trim();
+    if (!afterFirstDot) return '';
+
+    const directClean = afterFirstDot.replace(/[^a-z0-9]/gi, '').toUpperCase();
+    if (directClean.length >= 9 && directClean.length <= 10) {
+        return directClean;
+    }
+
+    // Fallback if multiple dots exist before '@'
+    const regSegment = afterFirstDot
+        .split('.')
+        .map(s => s.replace(/[^a-z0-9]/gi, '').toUpperCase())
+        .find(s => s.length >= 9 && s.length <= 10);
+    return regSegment || directClean;
+};
+
+/**
+ * Returns true if the account belongs to faculty/staff (never treats admins as faculty).
+ */
+export const isFacultyAccount = (userData, email = '') => {
+    const role = userData?.role;
+    if (role === 'faculty') return true;
+    if (role === 'super_admin' || role === 'admin' || role === 'mini_admin' || role === 'student') {
+        return false;
+    }
+    const lower = String(email || userData?.email || '').trim().toLowerCase();
+    return lower.endsWith('@vitap.ac.in') || lower.endsWith('@vit.ac.in');
+};
+
+/**
+ * Returns deterministic, gender-accurate DiceBear avatar URL for 'boy' | 'girl'.
+ */
+export const getAvatarUrl = (avatar) => {
+    if (avatar === 'girl') {
+        return 'https://api.dicebear.com/7.x/adventurer/svg?seed=girl&hair=long04';
+    }
+    return 'https://api.dicebear.com/7.x/adventurer/svg?seed=boy&hair=short04&earringsProbability=0';
+};
+
+
 
