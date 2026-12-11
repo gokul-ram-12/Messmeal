@@ -25,13 +25,21 @@ export const UnifiedFeedbackModal = ({ isOpen, onClose, initialEmail = '', confi
     const handleImageUpload = (e) => {
         const file = e.target.files[0];
         if (file) {
-            const maxSize = 1.2 * 1024 * 1024; // 1.2MB limit to allow for base64 overhead
+            if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+                toast.error("Choose a JPEG, PNG, WebP, or GIF image.");
+                return;
+            }
+            const maxSize = 600 * 1024;
             if (file.size > maxSize) {
-                toast.error("Image must be less than 1.2MB");
+                toast.error("Image must be 600KB or smaller");
                 return;
             }
             const reader = new FileReader();
             reader.onloadend = () => {
+                if (typeof reader.result !== 'string' || reader.result.length > 900000) {
+                    toast.error("Image is too large after encoding");
+                    return;
+                }
                 setProofImage(reader.result);
             };
             reader.readAsDataURL(file);
@@ -122,7 +130,7 @@ export const UnifiedFeedbackModal = ({ isOpen, onClose, initialEmail = '', confi
                     <div>
                         <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">Screenshot (Optional)</label>
                         <div className="border-2 border-dashed border-outline hover:border-primary text-on-surface rounded-2xl p-6 text-center transition-colors bg-surface-container-low hover:bg-surface-container">
-                            <input type="file" accept="image/*" onChange={handleImageUpload} id="unified-proof-upload" className="hidden" />
+                            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleImageUpload} id="unified-proof-upload" className="hidden" />
                             <label htmlFor="unified-proof-upload" className="cursor-pointer block">
                                 {proofImage ? (
                                     <div className="flex flex-col items-center">
@@ -137,7 +145,7 @@ export const UnifiedFeedbackModal = ({ isOpen, onClose, initialEmail = '', confi
                                             <Camera size={24} />
                                         </div>
                                         <span className="text-sm font-semibold text-on-surface block">Add a Screenshot</span>
-                                        <span className="text-xs text-mid mt-1 block font-medium">PNG, JPG up to 1MB</span>
+                                        <span className="text-xs text-mid mt-1 block font-medium">PNG, JPG up to 600KB</span>
                                     </>
                                 )}
                             </label>

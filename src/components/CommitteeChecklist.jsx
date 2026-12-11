@@ -441,7 +441,8 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             const unsubscribe = onSnapshot(
                 query(
                     collection(db, 'artifacts', appId, 'public', 'data', 'checklists'),
-                    where('hostel', '==', hostel)
+                    where('hostel', '==', hostel),
+                    where('committeeRole', '==', committeeRole)
                 ),
                 (snap) => {
                     const docs = snap.docs
@@ -536,7 +537,8 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
         const unsubscribe = onSnapshot(
             query(
                 collection(db, 'artifacts', appId, 'public', 'data', 'checklists'),
-                where('hostel', '==', hostel)
+                where('hostel', '==', hostel),
+                where('committeeRole', '==', committeeRole)
             ),
             (snap) => {
                 const docs = snap.docs

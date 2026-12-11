@@ -52,36 +52,43 @@ service cloud.firestore {
 
     function committeeHostel(appId) {
       let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
-      let assignedHostel = userDoc != null ? userDoc.data.get('assignedCommitteeHostel', null) : null;
-      return userDoc != null
-        ? (assignedHostel is string && assignedHostel != ''
-          ? assignedHostel
-          : userDoc.data.get('hostel', null))
-        : null;
+      let assignedHostel = userDoc != null ? userDoc.data.get('assignedCommitteeHostel', '') : '';
+      let profileHostel = userDoc != null ? userDoc.data.get('hostel', '') : '';
+      return assignedHostel is string && assignedHostel != ''
+        ? assignedHostel
+        : (profileHostel is string ? profileHostel : '');
     }
 
     function committeeChecklistDocAllowed(appId, docId) {
       let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
-      let committeeRole = userDoc != null ? userDoc.data.get('committeeRole', null) : null;
+      let committeeRole = userDoc != null ? userDoc.data.get('committeeRole', '') : '';
       let hostel = committeeHostel(appId);
       return isCommitteeApproved(appId) &&
         committeeRole is string &&
+        committeeRole != '' &&
         hostel is string &&
+        hostel != '' &&
         docId.matches('^' + committeeRole + '_' + hostel + '_.*$');
     }
 
     function committeeChecklistDataAllowed(appId, docId, checklistData) {
       let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
-      let committeeRole = userDoc != null ? userDoc.data.get('committeeRole', null) : null;
+      let committeeRole = userDoc != null ? userDoc.data.get('committeeRole', '') : '';
       let hostel = committeeHostel(appId);
       return committeeChecklistDocAllowed(appId, docId) &&
+        committeeRole is string &&
+        committeeRole != '' &&
+        hostel is string &&
+        hostel != '' &&
         checklistData.get('committeeRole', null) == committeeRole &&
         checklistData.get('hostel', null) == hostel;
     }
 
     function committeeChecklistListAllowed(appId, checklistData) {
+      let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
       return isCommitteeApproved(appId) &&
-        checklistData.get('hostel', null) == committeeHostel(appId);
+        checklistData.get('hostel', null) == committeeHostel(appId) &&
+        checklistData.get('committeeRole', null) == userDoc.data.get('committeeRole', null);
     }
 
     function isVerifiedAuth() {
@@ -120,6 +127,202 @@ service cloud.firestore {
         email.lower() in cfg.data.emails.keys();
     }
 
+    function isActiveUser(appId) {
+      let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
+      return isVerifiedAuth() &&
+        userDoc != null &&
+        userDoc.data.get('approved', false) == true &&
+        userDoc.data.get('role', null) in ['student', 'faculty', 'admin', 'mini_admin', 'super_admin'];
+    }
+
+    function hasValidSubmitter(data, appId) {
+      let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
+      return isVerifiedAuth() &&
+        userDoc != null &&
+        userDoc.data.get('approved', false) == true &&
+        userDoc.data.get('role', null) in ['student', 'faculty', 'admin', 'mini_admin', 'super_admin'] &&
+        data.get('studentId', null) == request.auth.uid &&
+        data.get('email', null) is string &&
+        data.email.lower() == request.auth.token.email.lower() &&
+        data.get('studentName', null) == userDoc.data.get('name', null) &&
+        data.get('hostel', null) == userDoc.data.get('hostel', null) &&
+        data.get('messType', null) == userDoc.data.get('messType', null);
+    }
+
+    function isValidRating(data, appId) {
+      return data.keys().hasAll([
+          'studentId', 'email', 'registrationId', 'studentName', 'hostel',
+          'studyingYear', 'messType', 'date', 'mealType', 'rating',
+          'comment', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentId', 'email', 'registrationId', 'studentName', 'hostel',
+          'studyingYear', 'messType', 'date', 'mealType', 'rating',
+          'comment', 'createdAt'
+        ]) &&
+        hasValidSubmitter(data, appId) &&
+        data.studentId is string &&
+        data.registrationId is string &&
+        data.registrationId.size() <= 20 &&
+        data.studentName is string &&
+        data.studentName.size() >= 1 &&
+        data.studentName.size() <= 100 &&
+        data.hostel is string &&
+        data.hostel.size() <= 50 &&
+        data.studyingYear is string &&
+        data.studyingYear.size() <= 10 &&
+        data.messType is string &&
+        data.messType.size() <= 50 &&
+        data.date is string &&
+        data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.mealType in ['Breakfast', 'Lunch', 'Snacks', 'Dinner'] &&
+        data.rating is int &&
+        data.rating >= 1 &&
+        data.rating <= 5 &&
+        data.comment is string &&
+        data.comment.size() <= 2000 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidEvidenceList(images) {
+      return images is list &&
+        images.size() <= 5 &&
+        (images.size() == 0 ||
+          (images[0] is string && images[0].size() <= 900000 &&
+            images[0].matches('^data:(image/(jpeg|png|webp|gif)|application/(zip|x-zip-compressed));base64,.*$'))) &&
+        (images.size() < 2 ||
+          (images[1] is string && images[1].size() <= 900000 &&
+            images[1].matches('^data:(image/(jpeg|png|webp|gif)|application/(zip|x-zip-compressed));base64,.*$'))) &&
+        (images.size() < 3 ||
+          (images[2] is string && images[2].size() <= 900000 &&
+            images[2].matches('^data:(image/(jpeg|png|webp|gif)|application/(zip|x-zip-compressed));base64,.*$'))) &&
+        (images.size() < 4 ||
+          (images[3] is string && images[3].size() <= 900000 &&
+            images[3].matches('^data:(image/(jpeg|png|webp|gif)|application/(zip|x-zip-compressed));base64,.*$'))) &&
+        (images.size() < 5 ||
+          (images[4] is string && images[4].size() <= 900000 &&
+            images[4].matches('^data:(image/(jpeg|png|webp|gif)|application/(zip|x-zip-compressed));base64,.*$'))) &&
+        (images.size() < 2 || images[0].size() + images[1].size() <= 900000) &&
+        (images.size() < 3 || images[0].size() + images[1].size() + images[2].size() <= 900000) &&
+        (images.size() < 4 || images[0].size() + images[1].size() + images[2].size() + images[3].size() <= 900000) &&
+        (images.size() < 5 || images[0].size() + images[1].size() + images[2].size() + images[3].size() + images[4].size() <= 900000);
+    }
+
+    function isValidProof(data, appId) {
+      return data.keys().hasAll([
+          'studentId', 'email', 'registrationId', 'studentName', 'hostel',
+          'messType', 'studyingYear', 'date', 'session', 'description',
+          'images', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentId', 'email', 'registrationId', 'studentName', 'hostel',
+          'messType', 'studyingYear', 'date', 'session', 'description',
+          'images', 'status', 'createdAt'
+        ]) &&
+        hasValidSubmitter(data, appId) &&
+        data.studentId is string &&
+        data.registrationId is string &&
+        data.registrationId.size() <= 20 &&
+        data.studentName is string &&
+        data.studentName.size() >= 1 &&
+        data.studentName.size() <= 100 &&
+        data.hostel is string &&
+        data.hostel.size() <= 50 &&
+        data.messType is string &&
+        data.messType.size() <= 50 &&
+        data.studyingYear is string &&
+        data.studyingYear.size() <= 10 &&
+        data.date is string &&
+        data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.session in ['Breakfast', 'Lunch', 'Snacks', 'Dinner'] &&
+        data.description is string &&
+        data.description.size() <= 5000 &&
+        isValidEvidenceList(data.images) &&
+        (data.description.size() > 0 || data.images.size() > 0) &&
+        data.status == 'Pending' &&
+        data.createdAt == request.time;
+    }
+
+    function isValidFeedbackReport(data, appId) {
+      return data.keys().hasAll([
+          'studentId', 'description', 'email', 'hostel', 'messType',
+          'proofImage', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentId', 'description', 'email', 'hostel', 'messType',
+          'proofImage', 'status', 'createdAt'
+        ]) &&
+        isActiveUser(appId) &&
+        data.studentId == request.auth.uid &&
+        data.description is string &&
+        data.description.size() >= 1 &&
+        data.description.size() <= 5000 &&
+        data.email is string &&
+        data.email.matches('^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$') &&
+        data.email.size() <= 254 &&
+        data.hostel is string &&
+        data.hostel.size() >= 1 &&
+        data.hostel.size() <= 50 &&
+        data.messType is string &&
+        data.messType.size() >= 1 &&
+        data.messType.size() <= 50 &&
+        (data.proofImage == null ||
+          (data.proofImage is string &&
+            data.proofImage.size() <= 900000 &&
+            data.proofImage.matches('^data:image/(jpeg|png|webp|gif);base64,.*$'))) &&
+        data.status == 'pending' &&
+        data.createdAt == request.time;
+    }
+
+    function validTargetList(targets, allowedValues, maxSize) {
+      return targets is list &&
+        targets.size() >= 1 &&
+        targets.size() <= maxSize &&
+        (targets.hasOnly(allowedValues) || targets.hasOnly(['ALL']));
+    }
+
+    function configuredHostels(appId) {
+      let settings = get(/databases/$(database)/documents/artifacts/$(appId)/config/settings);
+      return settings != null
+        ? settings.data.get('hostels', [
+          'MH-1', 'MH-2', 'MH-3', 'MH-4', 'MH-5', 'MH-6', 'MH-7', 'MH-8',
+          'LH-1', 'LH-2', 'LH-3', 'LH-4', 'LH-5', 'LH-6', 'LH-7'
+        ])
+        : [
+          'MH-1', 'MH-2', 'MH-3', 'MH-4', 'MH-5', 'MH-6', 'MH-7', 'MH-8',
+          'LH-1', 'LH-2', 'LH-3', 'LH-4', 'LH-5', 'LH-6', 'LH-7'
+        ];
+    }
+
+    function configuredMessTypes(appId) {
+      let settings = get(/databases/$(database)/documents/artifacts/$(appId)/config/settings);
+      return settings != null
+        ? settings.data.get('messTypes', ['VEG', 'NON-VEG', 'SPL'])
+        : ['VEG', 'NON-VEG', 'SPL'];
+    }
+
+    function isValidNotice(data, appId) {
+      return data.keys().hasAll([
+          'title', 'message', 'expiresAt', 'targetHostels',
+          'targetMessTypes', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'message', 'expiresAt', 'targetHostels',
+          'targetMessTypes', 'createdAt'
+        ]) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 120 &&
+        data.message is string &&
+        data.message.size() <= 5000 &&
+        (data.expiresAt == null ||
+          (data.expiresAt is string &&
+            data.expiresAt.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
+        validTargetList(data.targetHostels, configuredHostels(appId), 20) &&
+        validTargetList(data.targetMessTypes, configuredMessTypes(appId), 10) &&
+        data.createdAt == request.time;
+    }
+
     match /artifacts/{appId}/users/{userId} {
       // Users can only read their own document; full admins can read all; mini_admins can read their assigned hostels
       allow read: if request.auth != null && (
@@ -141,7 +344,14 @@ service cloud.firestore {
           isSuperOrFullAdmin(appId) &&
           resource != null &&
           resource.data.get('role', null) != 'super_admin' &&
-          request.resource.data.get('role', null) != 'super_admin'
+          request.resource.data.get('role', null) != 'super_admin' &&
+          request.resource.data.get('role', null) == resource.data.get('role', null) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'registrationId', 'hostel', 'messType', 'fcmToken', 'fcmTokens',
+            'lastTokenUpdate', 'lastTokenSync', 'notifPrefs', 'avatar', 'bio',
+            'lastSeenAt', 'updatedAt', 'studyingYear', 'lastActive', 'isOnline',
+            'adminRequested'
+          ])
         ) ||
         (
           request.auth.uid == userId &&
@@ -247,12 +457,9 @@ service cloud.firestore {
         isSuperOrFullAdmin(appId) ||
         miniAdminAllowed(appId, resource.data.get('hostel', null))
       );
-      allow create: if request.auth != null &&
-        request.resource.data.studentId == request.auth.uid &&
-        request.resource.data.rating is number &&
-        request.resource.data.rating >= 1 &&
-        request.resource.data.rating <= 5;
-      allow update, delete: if request.auth != null && (
+      allow create: if isValidRating(request.resource.data, appId);
+      allow update: if false;
+      allow delete: if request.auth != null && (
         isSuperOrFullAdmin(appId) ||
         miniAdminAllowed(appId, resource.data.hostel)
       );
@@ -264,10 +471,16 @@ service cloud.firestore {
         isSuperOrFullAdmin(appId) ||
         miniAdminAllowed(appId, resource.data.get('hostel', null))
       );
-      allow create: if request.auth != null &&
-        request.resource.data.studentId == request.auth.uid &&
-        request.resource.data.status == 'Pending';
-      allow update, delete: if request.auth != null && (
+      allow create: if isValidProof(request.resource.data, appId);
+      allow update: if request.auth != null &&
+        (
+          isSuperOrFullAdmin(appId) ||
+          miniAdminAllowed(appId, resource.data.get('hostel', null))
+        ) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+        resource.data.get('status', null) == 'Pending' &&
+        request.resource.data.get('status', null) == 'Resolved';
+      allow delete: if request.auth != null && (
         isSuperOrFullAdmin(appId) ||
         miniAdminAllowed(appId, resource.data.hostel)
       );
@@ -275,7 +488,9 @@ service cloud.firestore {
 
     match /artifacts/{appId}/public/data/notices/{docId} {
       allow read: if request.auth != null;
-      allow create: if request.auth != null && (
+      allow create: if request.auth != null &&
+        isValidNotice(request.resource.data, appId) &&
+        (
         isSuperOrFullAdmin(appId) ||
         (
           isMiniAdmin(appId) &&
@@ -283,22 +498,7 @@ service cloud.firestore {
           request.resource.data.targetHostels.size() > 0 &&
           !('ALL' in request.resource.data.targetHostels) &&
           request.resource.data.targetHostels.hasOnly(miniAdminHostels(appId))
-        )
-      );
-      allow update: if request.auth != null && (
-        isSuperOrFullAdmin(appId) ||
-        (
-          isMiniAdmin(appId) &&
-          resource.data.targetHostels is list &&
-          resource.data.targetHostels.size() > 0 &&
-          !('ALL' in resource.data.targetHostels) &&
-          resource.data.targetHostels.hasOnly(miniAdminHostels(appId)) &&
-          request.resource.data.targetHostels is list &&
-          request.resource.data.targetHostels.size() > 0 &&
-          !('ALL' in request.resource.data.targetHostels) &&
-          request.resource.data.targetHostels.hasOnly(miniAdminHostels(appId))
-        )
-      );
+        ));
       allow delete: if request.auth != null && (
         isSuperOrFullAdmin(appId) ||
         (
@@ -317,17 +517,27 @@ service cloud.firestore {
         isSuperOrFullAdmin(appId) ||
         miniAdminAllowed(appId, resource.data.get('hostel', null))
       );
-      allow create: if request.auth != null &&
-        request.resource.data.studentId == request.auth.uid &&
-        request.resource.data.status in ['pending', 'Pending'];
-      allow update, delete: if request.auth != null && (
+      allow create: if isValidFeedbackReport(request.resource.data, appId);
+      allow update: if request.auth != null &&
+        (
+          isSuperOrFullAdmin(appId) ||
+          miniAdminAllowed(appId, resource.data.get('hostel', null))
+        ) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'resolvedAt', 'resolvedBy'
+        ]) &&
+        resource.data.get('status', null) in ['pending', 'Pending'] &&
+        request.resource.data.get('status', null) == 'Resolved' &&
+        request.resource.data.get('resolvedBy', null) == request.auth.uid &&
+        request.resource.data.get('resolvedAt', null) == request.time;
+      allow delete: if request.auth != null && (
         isSuperOrFullAdmin(appId) ||
         miniAdminAllowed(appId, resource.data.hostel)
       );
     }
 
     match /artifacts/{appId}/config/superAdmins {
-      allow read: if request.auth != null;
+      allow read: if request.auth != null && isSuperAdminOnly(appId);
       allow write: if request.auth != null &&
         isSuperAdminOnly(appId) &&
         request.resource.data.emails is map &&
@@ -336,7 +546,7 @@ service cloud.firestore {
     }
 
     match /artifacts/{appId}/config/{docId} {
-      allow read: if request.auth != null;
+      allow read: if request.auth != null && docId != 'superAdmins';
       allow write: if request.auth != null && docId != 'superAdmins' && isSuperOrFullAdmin(appId);
     }
 
@@ -370,7 +580,11 @@ service cloud.firestore {
         ) ||
         (
           committeeChecklistDataAllowed(appId, docId, request.resource.data) &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'items', 'sessionRemarks', 'date', 'month', 'hostel', 'committeeRole',
+            'submitted', 'autoSubmitted', 'submittedBy', 'submittedAt',
+            'lastEditedBy', 'lastEditedAt'
+          ])
         )
       );
 
@@ -382,7 +596,22 @@ service cloud.firestore {
     }
 
     match /artifacts/{appId}/audit_logs/{logId} {
-      allow read, write, create: if request.auth != null && isSuperOrFullAdmin(appId);
+      allow read: if request.auth != null && isSuperOrFullAdmin(appId);
+      allow create: if request.auth != null &&
+        isSuperOrFullAdmin(appId) &&
+        request.resource.data.keys().hasOnly([
+          'timestamp', 'action', 'performedBy', 'performedByName',
+          'performedByEmail', 'targetUserId', 'targetUserEmail',
+          'targetUserName', 'targetUserHostel', 'previousRole',
+          'changes', 'updatedAt'
+        ]) &&
+        request.resource.data.get('performedBy', null) == request.auth.uid &&
+        request.resource.data.get('action', null) is string &&
+        request.resource.data.action.size() <= 100 &&
+        request.resource.data.get('changes', null) is map &&
+        request.resource.data.changes.keys().size() <= 20 &&
+        request.resource.data.get('timestamp', null) == request.time &&
+        request.resource.data.get('updatedAt', null) == request.time;
     }
   }
 }

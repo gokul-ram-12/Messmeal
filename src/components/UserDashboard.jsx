@@ -698,10 +698,16 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
             try {
                 if (file.type.startsWith('image/')) {
                     const compressed = await compressImage(file);
+                    const usedSize = proofFiles.reduce((total, proof) => total + proof.length, 0)
+                        + newFiles.reduce((total, proof) => total + proof.length, 0);
+                    if (usedSize + compressed.length > 900000) {
+                        toast.error("Attachments must total 900KB or less.");
+                        continue;
+                    }
                     newFiles.push(compressed);
-                } else if (file.name.endsWith('.zip') || file.type === 'application/zip') {
-                    if (file.size > 2 * 1024 * 1024) {
-                        toast.error(`${file.name} is too large (>2MB)`);
+                } else if (file.name.toLowerCase().endsWith('.zip') || ['application/zip', 'application/x-zip-compressed'].includes(file.type)) {
+                    if (file.size > 600 * 1024) {
+                        toast.error(`${file.name} must be 600KB or smaller.`);
                         continue;
                     }
                     const base64 = await new Promise((resolve) => {
@@ -709,6 +715,12 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                         reader.onload = () => resolve(reader.result);
                         reader.readAsDataURL(file);
                     });
+                    const usedSize = proofFiles.reduce((total, proof) => total + proof.length, 0)
+                        + newFiles.reduce((total, proof) => total + proof.length, 0);
+                    if (typeof base64 !== 'string' || usedSize + base64.length > 900000) {
+                        toast.error("Attachments must total 900KB or less.");
+                        continue;
+                    }
                     newFiles.push(base64);
                 } else {
                     toast.error(`Unsupported file type: ${file.name}`);
