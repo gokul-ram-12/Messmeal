@@ -155,7 +155,11 @@ const App = () => {
   const updateSettings = (updates) => {
     setSettings(prev => {
       const next = { ...prev, ...updates };
-      localStorage.setItem('messmeal_settings', JSON.stringify(next));
+      try {
+        localStorage.setItem('messmeal_settings', JSON.stringify(next));
+      } catch (error) {
+        console.warn('Could not persist settings:', error);
+      }
       return next;
     });
   };
@@ -220,7 +224,6 @@ const App = () => {
 
     const unsubscribeAuth = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
-        localStorage.setItem('isLoggedIn', 'true');
         setUser(currentUser);
 
         // Instead of a single getDoc, let's listen to user document so changes reflect immediately
@@ -249,7 +252,6 @@ const App = () => {
           setAuthLoading(false);
         });
       } else {
-        localStorage.removeItem('isLoggedIn');
         setUser(null);
         setUserData(null);
         setIsBlocked(false);
@@ -530,7 +532,11 @@ const App = () => {
         // ignore
       }
     }
-    localStorage.removeItem('isLoggedIn');
+    try {
+      localStorage.removeItem('isLoggedIn');
+    } catch (error) {
+      console.warn('Could not clear local login marker:', error);
+    }
     try {
       sessionStorage.removeItem('messmeal_view_mode');
     } catch {

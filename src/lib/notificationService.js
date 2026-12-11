@@ -70,7 +70,7 @@ export const playNotificationSound = async () => {
     }
 };
 
-/** ─── Permission management ─────────────────────────────── */
+/** ─── Permission & Prefs Management ────────────────────── */
 
 export const getNotifPermission = () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
@@ -88,32 +88,82 @@ export const requestNotifPermission = async () => {
     }
 };
 
+export const syncNotifPrefsToFirestore = async (userId, prefs) => {
+    if (!userId || !prefs) return;
+    try {
+        await setDoc(doc(db, 'artifacts', appId, 'users', userId), {
+            notifPrefs: {
+                mealNotif: prefs.mealNotif !== false,
+                noticeNotif: prefs.noticeNotif !== false
+            },
+            updatedAt: serverTimestamp()
+        }, { merge: true });
+    } catch (err) {
+        console.warn('Could not sync notification preferences:', err?.message || err);
+    }
+};
+
 /** ─── FCM Device Token Registration & Foreground Listener ─ */
 
+const waitForServiceWorkerActive = (registration, timeoutMs = 5000) => {
+    if (!registration) return Promise.resolve(null);
+    if (registration.active) return Promise.resolve(registration);
+
+    return new Promise((resolve) => {
+        const sw = registration.installing || registration.waiting;
+        if (!sw) {
+            resolve(registration);
+            return;
+        }
+        const timer = setTimeout(() => resolve(registration), timeoutMs);
+        const onStateChange = () => {
+            if (sw.state === 'activated' || sw.state === 'redundant') {
+                clearTimeout(timer);
+                sw.removeEventListener('statechange', onStateChange);
+                resolve(registration);
+            }
+        };
+        sw.addEventListener('statechange', onStateChange);
+    });
+};
+
 export const registerFCMToken = async (userId) => {
-    if (!userId) return null;
-    if (getNotifPermission() !== 'granted') return null;
+    if (!userId) return { ok: false, token: null, reason: 'Not signed in' };
+    const permission = getNotifPermission();
+    if (permission === 'unsupported') {
+        return { ok: false, token: null, reason: 'Browser does not support push notifications' };
+    }
+    if (permission !== 'granted') {
+        return { ok: false, token: null, reason: permission === 'denied' ? 'Blocked in browser settings' : 'Permission not granted yet' };
+    }
+
+    const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+    if (!vapidKey) {
+        return { ok: false, token: null, reason: 'VAPID public key (VITE_FIREBASE_VAPID_KEY) missing' };
+    }
 
     try {
         const messaging = await ensureMessagingInstance();
-        if (!messaging) return null;
+        if (!messaging) {
+            return { ok: false, token: null, reason: 'Push messaging unavailable in this browser/session (try installing PWA on iOS)' };
+        }
 
         let serviceWorkerRegistration;
         if ('serviceWorker' in navigator) {
             try {
-                // Keep FCM SW on its dedicated scope so it does not replace the PWA /sw.js
-                serviceWorkerRegistration = await navigator.serviceWorker.register(
+                // Dedicated scope prevents replacing the Workbox PWA /sw.js
+                const reg = await navigator.serviceWorker.register(
                     '/firebase-messaging-sw.js',
                     { scope: '/firebase-cloud-messaging-push-scope' }
                 );
+                serviceWorkerRegistration = await waitForServiceWorkerActive(reg);
             } catch (swErr) {
                 console.warn('FCM service worker registration note:', swErr?.message || swErr);
             }
         }
 
-        const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY;
         const token = await getToken(messaging, {
-            ...(vapidKey ? { vapidKey } : {}),
+            vapidKey,
             ...(serviceWorkerRegistration ? { serviceWorkerRegistration } : {})
         });
 
@@ -123,12 +173,14 @@ export const registerFCMToken = async (userId) => {
                 fcmTokens: arrayUnion(token),
                 lastTokenSync: serverTimestamp()
             }, { merge: true });
-            return token;
+            return { ok: true, token, reason: 'Device synced for background push' };
         }
+        return { ok: false, token: null, reason: 'No push token returned by browser' };
     } catch (err) {
-        console.warn('FCM token registration note:', err?.message || err);
+        const msg = err?.message || String(err);
+        console.warn('FCM token registration note:', msg);
+        return { ok: false, token: null, reason: msg };
     }
-    return null;
 };
 
 export const subscribeForegroundFCM = async (onPayload) => {
@@ -177,51 +229,119 @@ export const showLocalNotification = async (title, body, icon = '/pwa-512x512.pn
     }
 };
 
-/** ─── Meal-time notification scheduler ───────────────────── */
+/** ─── Meal-time notification scheduler (Timers + Wake-Resistant Catch-Up) ─ */
 
 let _scheduledTimers = [];
+let _mealPollInterval = null;
+let _visibilityHandler = null;
 
 export const clearMealNotifTimers = () => {
     _scheduledTimers.forEach(clearTimeout);
     _scheduledTimers = [];
+    if (_mealPollInterval) {
+        clearInterval(_mealPollInterval);
+        _mealPollInterval = null;
+    }
+    if (_visibilityHandler && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', _visibilityHandler);
+        _visibilityHandler = null;
+    }
+};
+
+const getTodayKey = (date) => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
 };
 
 export const scheduleMealNotifications = ({
     activeTimings,
     menu,
     notifPrefs,
+    onInAppAlert
 }) => {
     clearMealNotifTimers();
     if (!notifPrefs?.mealNotif) return;
-    if (getNotifPermission() !== 'granted') return;
 
-    const now = new Date();
-    const todayMidnight = new Date(now);
-    todayMidnight.setHours(0, 0, 0, 0);
-
-    MEAL_ORDER.forEach(meal => {
-        const timing = activeTimings?.[meal] || DEFAULT_MEAL_TIMINGS[meal];
+    const fireMealIfDue = (meal, timing, now) => {
         if (!timing?.start) return;
-
         const [h, m] = timing.start.split(':').map(Number);
-        const mealTime = new Date(todayMidnight);
-        mealTime.setHours(h, m, 0, 0);
+        if (Number.isNaN(h) || Number.isNaN(m)) return;
 
-        const msUntil = mealTime.getTime() - now.getTime();
-        if (msUntil <= 0) return;
+        const mealStart = new Date(now);
+        mealStart.setHours(h, m, 0, 0);
 
-        const menuText = menu?.[meal.toLowerCase()] || 'Menu is being served.';
-        const formattedTime = format12H(timing.start);
+        const diffMs = now.getTime() - mealStart.getTime();
+        // Trigger if right at meal start or caught up within a 20-minute window after sleeping
+        if (diffMs < 0 || diffMs > 20 * 60 * 1000) return;
 
-        const timerId = setTimeout(() => {
-            showLocalNotification(
-                `🍽️ ${meal} Time! — ${formattedTime}`,
-                menuText.length > 120 ? menuText.slice(0, 120) + '…' : menuText
-            );
-        }, msUntil);
+        const todayKey = getTodayKey(now);
+        const firedStorageKey = `messmeal_meal_fired_${todayKey}_${meal}`;
+        try {
+            if (localStorage.getItem(firedStorageKey)) return;
+            localStorage.setItem(firedStorageKey, '1');
+        } catch {
+            // ignore storage errors
+        }
 
-        _scheduledTimers.push(timerId);
-    });
+        const rawMenuText = menu?.[meal.toLowerCase()];
+        const menuText = typeof rawMenuText === 'string' && rawMenuText.trim()
+            ? rawMenuText.trim()
+            : 'Menu is now being served!';
+        const snippet = menuText.length > 120 ? `${menuText.slice(0, 120)}…` : menuText;
+        const title = `🍽️ ${meal} Time! — ${format12H(timing.start)}`;
+
+        onInAppAlert?.(meal, title, snippet);
+        if (getNotifPermission() === 'granted') {
+            showLocalNotification(title, snippet);
+        } else {
+            playNotificationSound();
+        }
+    };
+
+    const runCheckAndArmTimers = () => {
+        const now = new Date();
+        const todayMidnight = new Date(now);
+        todayMidnight.setHours(0, 0, 0, 0);
+
+        // Clear old exact timers before re-arming
+        _scheduledTimers.forEach(clearTimeout);
+        _scheduledTimers = [];
+
+        MEAL_ORDER.forEach((meal) => {
+            const timing = activeTimings?.[meal] || DEFAULT_MEAL_TIMINGS[meal];
+            if (!timing?.start) return;
+
+            fireMealIfDue(meal, timing, now);
+
+            const [h, m] = timing.start.split(':').map(Number);
+            if (Number.isNaN(h) || Number.isNaN(m)) return;
+            const mealTime = new Date(todayMidnight);
+            mealTime.setHours(h, m, 0, 0);
+
+            const msUntil = mealTime.getTime() - now.getTime();
+            if (msUntil > 0) {
+                const timerId = setTimeout(() => {
+                    fireMealIfDue(meal, timing, new Date());
+                }, msUntil);
+                _scheduledTimers.push(timerId);
+            }
+        });
+    };
+
+    runCheckAndArmTimers();
+    // 30-second heartbeat catches browsers that suspend setTimeout when backgrounded
+    _mealPollInterval = setInterval(runCheckAndArmTimers, 30000);
+
+    if (typeof document !== 'undefined') {
+        _visibilityHandler = () => {
+            if (document.visibilityState === 'visible') {
+                runCheckAndArmTimers();
+            }
+        };
+        document.addEventListener('visibilitychange', _visibilityHandler);
+    }
 };
 
 /** ─── Notice push notification helper ────────────────────── */
@@ -235,6 +355,6 @@ export const maybeNotifyNotice = (notice, notifPrefs) => {
 
     showLocalNotification(
         `📢 Mess Notice: ${notice.title}`,
-        notice.message?.length > 120 ? notice.message.slice(0, 120) + '…' : notice.message
+        notice.message?.length > 120 ? `${notice.message.slice(0, 120)}…` : notice.message
     );
 };

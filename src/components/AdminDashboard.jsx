@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { collection, query, onSnapshot, doc, getDoc, updateDoc, setDoc, deleteDoc, serverTimestamp, writeBatch, getDocs, where, orderBy, limit, addDoc } from 'firebase/firestore';
-import { db, appId } from '../lib/firebase';
+import { auth, db, appId } from '../lib/firebase';
 import { sendAdminNotificationEmail } from '../lib/mailer';
 import { LayoutDashboard, Users, Utensils, Megaphone, FileSpreadsheet, Settings, LogOut, Search, Check, X, Bell, Crown, Save, Calendar, BarChart3, ChevronRight, ArrowLeft, Menu as MenuIcon, AlertTriangle, Star, ImageIcon, Eye, Download, Shield, User, Clock4, PlusCircle, Trash2, RefreshCw, Globe, MessageSquare, CheckCircle2, Sparkles, ShieldAlert, ShieldCheck, FileText, Menu, Bug, ClipboardList, XCircle, Trophy, QrCode } from 'lucide-react';
 import {
@@ -548,6 +548,23 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         [usersList]
     );
 
+    const [pushingMeal, setPushingMeal] = useState(null);
+
+    const registeredPushDevicesCount = useMemo(() => {
+        const uniqueTokens = new Set();
+        usersList.forEach((u) => {
+            if (Array.isArray(u.fcmTokens)) {
+                u.fcmTokens.forEach((t) => {
+                    if (typeof t === 'string' && t.trim()) uniqueTokens.add(t.trim());
+                });
+            }
+            if (typeof u.fcmToken === 'string' && u.fcmToken.trim()) {
+                uniqueTokens.add(u.fcmToken.trim());
+            }
+        });
+        return uniqueTokens.size;
+    }, [usersList]);
+
     const userByIdMap = useMemo(() => {
         const map = new Map();
         usersList.forEach(u => {
@@ -687,8 +704,18 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
     useEffect(() => {
         if (activeTab !== 'checklists') return;
         setIsLoadingChecklists(true);
+        if (isMiniAdmin && assignedHostels.length === 0) {
+            setChecklistData([]);
+            setMissingChecklists([]);
+            setIsLoadingChecklists(false);
+            return;
+        }
+        const checklistCollection = collection(db, 'artifacts', appId, 'public', 'data', 'checklists');
+        const checklistQuery = isMiniAdmin
+            ? query(checklistCollection, where('hostel', 'in', assignedHostels))
+            : checklistCollection;
         const unsubscribe = onSnapshot(
-            collection(db, 'artifacts', appId, 'public', 'data', 'checklists'),
+            checklistQuery,
             (snap) => {
                 try {
                     const normalized = snap.docs.map(d => {
@@ -1857,6 +1884,46 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         return value === selection;
     };
 
+    const sendPushViaApi = async (payload) => {
+        try {
+            const idToken = await auth.currentUser?.getIdToken();
+            if (!idToken) return { ok: false, error: 'Not authenticated' };
+            const res = await fetch('/api/send-meal-push', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${idToken}`
+                },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) return { ok: false, error: data?.error || `HTTP ${res.status}`, data };
+            return { ok: true, data };
+        } catch (err) {
+            return { ok: false, error: err?.message || 'Network error' };
+        }
+    };
+
+    const handleTriggerMealPush = async (mealName) => {
+        setPushingMeal(mealName);
+        try {
+            const res = await sendPushViaApi({ type: 'meal', meal: mealName });
+            if (!res.ok) {
+                toast.error(res.error || 'Could not send push notification.');
+                return;
+            }
+            const sent = res.data?.successCount || 0;
+            const total = res.data?.registeredDevices || 0;
+            if (total === 0) {
+                toast.error('0 registered devices yet. Ask students to allow notifications first.');
+            } else {
+                toast.success(`${mealName} push sent to ${sent}/${total} devices!`);
+            }
+        } finally {
+            setPushingMeal(null);
+        }
+    };
+
     const createNotice = async () => {
         if (!noticeTitle.trim() || !noticeMessage.trim()) return;
         // Capture title before state reset for the modal message
@@ -1900,13 +1967,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 finalMessTypes = [...new Set(finalMessTypes.map(x => String(x).trim().toUpperCase()))];
             }
 
-            // Show modal BEFORE any awaits that could trigger re-renders
-            setSuccessModal({
-                isOpen: true,
-                title: "Broadcast Published!",
-                message: `Your notice "${capturedTitle}" has been successfully sent to all target students.`
-            });
-
+            const noticeBodyCaptured = noticeMessage;
             await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'notices'), {
                 title: noticeTitle,
                 message: noticeMessage,
@@ -1921,6 +1982,25 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             setNoticeHostels(['ALL']);
             setNoticeMessTypes(['ALL']);
             toast.success("Notice published!");
+            setSuccessModal({
+                isOpen: true,
+                title: "Notice Published",
+                message: `Your notice "${capturedTitle}" is now available to its selected audience.`
+            });
+
+            // Also send background FCM push notification to targeted registered devices
+            const pushResult = await sendPushViaApi({
+                type: 'notice',
+                title: capturedTitle,
+                message: noticeBodyCaptured,
+                targetHostels: finalHostels,
+                targetMessTypes: finalMessTypes
+            });
+            if (pushResult.ok && pushResult.data?.successCount > 0) {
+                toast.success(`Push notification sent to ${pushResult.data.successCount} devices!`);
+            } else if (!pushResult.ok) {
+                toast.error(`Notice published, but push notification failed: ${pushResult.error}`);
+            }
         } catch (err) {
             console.error(err);
             toast.error("Error creating notice");
@@ -4097,6 +4177,38 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
 
                 return (
                     <div className="space-y-8 max-w-4xl">
+                        {!isMiniAdmin && (
+                            <Card className="bg-surface dark:bg-surface border border-outline/20 shadow-sm p-6 rounded-[32px]">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+                                    <div>
+                                        <h3 className="font-heading font-black text-on-surface flex items-center gap-2.5 text-lg tracking-tight">
+                                            <Bell size={22} className="text-primary" /> Live Push Broadcast Center
+                                        </h3>
+                                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                                            Send instant mobile/browser meal alerts using today&apos;s hostel menus, or pair <code className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-black/40 text-primary font-mono">/api/send-meal-push</code> with an external cron (7 AM, 12 PM, 4 PM, 7 PM IST).
+                                        </p>
+                                    </div>
+                                    <div className="shrink-0 px-3.5 py-2 rounded-2xl bg-primary/10 border border-primary/20 text-center">
+                                        <p className="text-[10px] font-black uppercase tracking-widest text-primary">Registered Devices</p>
+                                        <p className="text-lg font-black text-on-surface">{registeredPushDevicesCount}</p>
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                    {['Breakfast', 'Lunch', 'Snacks', 'Dinner'].map((mealName) => (
+                                        <Button
+                                            key={mealName}
+                                            variant="secondary"
+                                            disabled={pushingMeal !== null}
+                                            onClick={() => handleTriggerMealPush(mealName)}
+                                            className="py-2.5 text-xs font-bold flex items-center justify-center gap-1.5"
+                                        >
+                                            <Bell size={14} className="text-primary" />
+                                            {pushingMeal === mealName ? 'Sending...' : `Push ${mealName}`}
+                                        </Button>
+                                    ))}
+                                </div>
+                            </Card>
+                        )}
                         <Card className="bg-surface dark:bg-surface border border-outline/20 shadow-sm p-6 rounded-[32px]">
                             <h3 className="font-heading font-black text-on-surface text-on-surface mb-6 flex items-center gap-3 text-xl tracking-tight">
                                 <PlusCircle size={28} className="text-primary dark:text-primary" /> Create New Notice

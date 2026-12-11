@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { collection, addDoc, query, where, onSnapshot, doc, setDoc, updateDoc, getDocs, serverTimestamp, orderBy, limit } from 'firebase/firestore';
 import { db, appId } from '../lib/firebase';
 import { Utensils, User, LogOut, Camera, Shield, MessageSquare, Star, X, CheckCircle2, AlertTriangle, Clock4, Lock as LockIcon, Megaphone, RefreshCw, FileText, Image as ImageIcon, PlusCircle, Bell, BellOff, BellRing } from 'lucide-react';
-import { scheduleMealNotifications, clearMealNotifTimers, maybeNotifyNotice, getNotifPermission, requestNotifPermission, registerFCMToken, showLocalNotification, playNotificationSound, subscribeForegroundFCM } from '../lib/notificationService';
+import { scheduleMealNotifications, clearMealNotifTimers, maybeNotifyNotice, getNotifPermission, requestNotifPermission, registerFCMToken, syncNotifPrefsToFirestore, showLocalNotification, playNotificationSound, subscribeForegroundFCM } from '../lib/notificationService';
 import { format } from 'date-fns';
 import { toast } from 'react-hot-toast';
 
@@ -163,9 +163,13 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
         const next = { ...notifPrefs, ...updates };
         setNotifPrefsRaw(next);
         if (notifStorageKey) localStorage.setItem(notifStorageKey, JSON.stringify(next));
+        if (user?.uid) {
+            syncNotifPrefsToFirestore(user.uid, next);
+        }
     };
 
     const [systemNotifPermission, setSystemNotifPermission] = useState(() => getNotifPermission());
+    const [fcmSyncStatus, setFcmSyncStatus] = useState({ ok: null, reason: '' });
 
     const [submittingMeal, setSubmittingMeal] = useState(null);
     const [submittingAll, setSubmittingAll] = useState(false);
@@ -514,10 +518,22 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
 
     // ── Schedule meal-time notifications whenever menu or timings change ──
     useEffect(() => {
-        if (!menu) return;
-        scheduleMealNotifications({ activeTimings, menu, notifPrefs });
+        if (!menu || menu === 'CLOSED') {
+            clearMealNotifTimers();
+            return;
+        }
+        scheduleMealNotifications({
+            activeTimings,
+            menu,
+            notifPrefs,
+            onInAppAlert: (meal, title, body) => {
+                const key = `meal_alert_${selectedDate}_${meal}`;
+                addNotif('meal', title, body, key);
+                toast(`${title}: ${body}`, { icon: '🍽️', duration: 6000 });
+            }
+        });
         return () => clearMealNotifTimers();
-    }, [menu, activeTimings, notifPrefs]);
+    }, [menu, activeTimings, notifPrefs, selectedDate]);
 
     // 6 PM Notification Reminder for Committee
     useEffect(() => {
@@ -543,12 +559,15 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                 setSystemNotifPermission(result);
                 localStorage.setItem(`notifAsked_${user.uid}`, '1');
                 if (result === 'granted') {
-                    await registerFCMToken(user.uid);
+                    const status = await registerFCMToken(user.uid);
+                    setFcmSyncStatus(status);
                 }
             }, 3000);
             return () => clearTimeout(t);
         } else if (systemNotifPermission === 'granted') {
-            registerFCMToken(user.uid);
+            registerFCMToken(user.uid).then((status) => {
+                if (status) setFcmSyncStatus(status);
+            });
         }
     }, [user, systemNotifPermission]);
 
@@ -1887,7 +1906,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                                             Browser Notifications: {systemNotifPermission === 'granted' ? 'Allowed' : systemNotifPermission === 'denied' ? 'Blocked (change in browser settings)' : 'Not yet allowed'}
                                         </span>
                                     </span>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
                                         <button
                                             type="button"
                                             onClick={() => {
@@ -1898,6 +1917,25 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                                         >
                                             Test Alert
                                         </button>
+                                        {systemNotifPermission === 'granted' && (
+                                            <button
+                                                type="button"
+                                                onClick={async () => {
+                                                    if (!user?.uid) return;
+                                                    const status = await registerFCMToken(user.uid);
+                                                    setFcmSyncStatus(status);
+                                                    await syncNotifPrefsToFirestore(user.uid, notifPrefs);
+                                                    if (status.ok) {
+                                                        toast.success('Device synced for background push!');
+                                                    } else {
+                                                        toast.error(status.reason || 'Push sync failed');
+                                                    }
+                                                }}
+                                                className="text-xs font-bold px-3 py-1.5 bg-surface dark:bg-slate-700 text-on-surface border border-outline/30 rounded-xl hover:border-primary/40 transition-colors"
+                                            >
+                                                Sync Device
+                                            </button>
+                                        )}
                                         {systemNotifPermission === 'default' && (
                                             <button
                                                 type="button"
@@ -1907,8 +1945,10 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                                                     if (user?.uid) {
                                                         localStorage.setItem(`notifAsked_${user.uid}`, '1');
                                                         if (r === 'granted') {
-                                                            await registerFCMToken(user.uid);
-                                                            toast.success("Notifications enabled!");
+                                                            const status = await registerFCMToken(user.uid);
+                                                            setFcmSyncStatus(status);
+                                                            await syncNotifPrefsToFirestore(user.uid, notifPrefs);
+                                                            toast.success(status.ok ? "Notifications & background push enabled!" : "Browser alerts enabled!");
                                                             scheduleMealNotifications({ activeTimings, menu, notifPrefs });
                                                         }
                                                     }
@@ -1920,6 +1960,17 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                                         )}
                                     </div>
                                 </div>
+                                {systemNotifPermission === 'granted' && fcmSyncStatus.ok !== null && (
+                                    <div className={`px-3.5 py-2 rounded-xl text-[11px] font-medium border ${
+                                        fcmSyncStatus.ok
+                                            ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                            : 'bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-300'
+                                    }`}>
+                                        {fcmSyncStatus.ok
+                                            ? 'Background Push Status: Connected — meal & notice alerts arrive even when app is closed.'
+                                            : `Background Push Note: ${fcmSyncStatus.reason}`}
+                                    </div>
+                                )}
 
                                 {/* Meal notification toggle */}
                                 <div className="flex items-center justify-between p-4 bg-surface dark:bg-slate-800 border border-black/5 dark:border-white/5 rounded-2xl shadow-sm">

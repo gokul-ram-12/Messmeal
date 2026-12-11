@@ -15,8 +15,12 @@ service cloud.firestore {
       return userRole(appId) in ['super_admin', 'admin'];
     }
 
-    function isAdmin(appId) {
-      return userRole(appId) in ['super_admin', 'admin', 'mini_admin'];
+    function isMiniAdmin(appId) {
+      let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
+      return userDoc != null &&
+        userDoc.data.get('role', null) == 'mini_admin' &&
+        userDoc.data.get('approved', false) == true &&
+        userDoc.data.get('adminApproved', false) == true;
     }
 
     function canEditHostel(appId) {
@@ -24,10 +28,6 @@ service cloud.firestore {
       return currentUser == null ||
              currentUser.data.get('role', null) == 'super_admin' ||
              currentUser.data.get('hostelLockedAt', null) == null;
-    }
-
-    function isMiniAdmin(appId) {
-      return userRole(appId) == 'mini_admin';
     }
 
     function miniAdminHostels(appId) {
@@ -40,14 +40,48 @@ service cloud.firestore {
         hostel in miniAdminHostels(appId);
     }
 
-    function hasCommitteeRole(appId) {
-      let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
-      return userDoc != null && userDoc.data.get('committeeRole', null) != null;
+    function miniAdminChecklistAllowed(appId, checklistData) {
+      return isMiniAdmin(appId) &&
+        checklistData.get('hostel', null) in miniAdminHostels(appId);
     }
 
     function isCommitteeApproved(appId) {
       let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
       return userDoc != null && userDoc.data.get('committeeRole', null) != null && userDoc.data.get('approved', false) == true;
+    }
+
+    function committeeHostel(appId) {
+      let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
+      let assignedHostel = userDoc != null ? userDoc.data.get('assignedCommitteeHostel', null) : null;
+      return userDoc != null
+        ? (assignedHostel is string && assignedHostel != ''
+          ? assignedHostel
+          : userDoc.data.get('hostel', null))
+        : null;
+    }
+
+    function committeeChecklistDocAllowed(appId, docId) {
+      let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
+      let committeeRole = userDoc != null ? userDoc.data.get('committeeRole', null) : null;
+      let hostel = committeeHostel(appId);
+      return isCommitteeApproved(appId) &&
+        committeeRole is string &&
+        hostel is string &&
+        docId.matches('^' + committeeRole + '_' + hostel + '_.*$');
+    }
+
+    function committeeChecklistDataAllowed(appId, docId, checklistData) {
+      let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
+      let committeeRole = userDoc != null ? userDoc.data.get('committeeRole', null) : null;
+      let hostel = committeeHostel(appId);
+      return committeeChecklistDocAllowed(appId, docId) &&
+        checklistData.get('committeeRole', null) == committeeRole &&
+        checklistData.get('hostel', null) == hostel;
+    }
+
+    function committeeChecklistListAllowed(appId, checklistData) {
+      return isCommitteeApproved(appId) &&
+        checklistData.get('hostel', null) == committeeHostel(appId);
     }
 
     function isVerifiedAuth() {
@@ -141,7 +175,7 @@ service cloud.firestore {
                 (
                   request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                     'name', 'registrationId', 'hostel', 'messType', 'fcmToken', 'fcmTokens',
-                    'lastTokenUpdate', 'lastTokenSync', 'avatar', 'bio', 'lastSeenAt',
+                    'lastTokenUpdate', 'lastTokenSync', 'notifPrefs', 'avatar', 'bio', 'lastSeenAt',
                     'updatedAt', 'studyingYear', 'lastActive', 'isOnline', 'email', 'adminRequested'
                   ]) &&
                   !request.resource.data.diff(resource.data).affectedKeys().hasAny([
@@ -150,6 +184,14 @@ service cloud.firestore {
                     'assignedCommitteeHostelAt', 'adminApprovedAt',
                     'adminAddedBy', 'adminAddedAt'
                   ]) &&
+                  (
+                    !request.resource.data.diff(resource.data).affectedKeys().hasAny(['email']) ||
+                    (
+                      isVerifiedAuth() &&
+                      request.resource.data.get('email', null) is string &&
+                      request.resource.data.email.lower() == request.auth.token.email.lower()
+                    )
+                  ) &&
                   (canEditHostel(appId) || resource.data.get('hostel', null) == null || request.resource.data.hostel == resource.data.get('hostel', null))
                 ) ||
                 (
@@ -174,11 +216,13 @@ service cloud.firestore {
           resource != null &&
           resource.data.hostel in miniAdminHostels(appId) &&
           resource.data.role == 'student' &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-            'role', 'adminApproved', 'approved', 'assignedHostels',
-            'committeeRole', 'hostelLockedAt', 'hostelLockedReason',
-            'assignedCommitteeHostel', 'assignedCommitteeHostelAt'
-          ])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'registrationId', 'hostel', 'messType', 'fcmToken', 'fcmTokens',
+            'lastTokenUpdate', 'lastTokenSync', 'notifPrefs', 'avatar', 'bio',
+            'lastSeenAt', 'updatedAt', 'studyingYear', 'lastActive', 'isOnline',
+            'adminRequested'
+          ]) &&
+          request.resource.data.get('hostel', null) in miniAdminHostels(appId)
         )
       );
 
@@ -200,7 +244,8 @@ service cloud.firestore {
     match /artifacts/{appId}/public/data/ratings/{docId} {
       allow read: if request.auth != null && (
         resource.data.studentId == request.auth.uid ||
-        isAdmin(appId)
+        isSuperOrFullAdmin(appId) ||
+        miniAdminAllowed(appId, resource.data.get('hostel', null))
       );
       allow create: if request.auth != null &&
         request.resource.data.studentId == request.auth.uid &&
@@ -216,7 +261,8 @@ service cloud.firestore {
     match /artifacts/{appId}/public/data/proofs/{docId} {
       allow read: if request.auth != null && (
         resource.data.studentId == request.auth.uid ||
-        isAdmin(appId)
+        isSuperOrFullAdmin(appId) ||
+        miniAdminAllowed(appId, resource.data.get('hostel', null))
       );
       allow create: if request.auth != null &&
         request.resource.data.studentId == request.auth.uid &&
@@ -268,7 +314,8 @@ service cloud.firestore {
     match /artifacts/{appId}/public/data/feedback_reports/{docId} {
       allow read: if request.auth != null && (
         resource.data.studentId == request.auth.uid ||
-        isAdmin(appId)
+        isSuperOrFullAdmin(appId) ||
+        miniAdminAllowed(appId, resource.data.get('hostel', null))
       );
       allow create: if request.auth != null &&
         request.resource.data.studentId == request.auth.uid &&
@@ -298,21 +345,40 @@ service cloud.firestore {
     }
 
     match /artifacts/{appId}/public/data/checklists/{docId} {
-      allow read: if request.auth != null && (isAdmin(appId) || hasCommitteeRole(appId));
+      allow get: if request.auth != null && (
+        isSuperOrFullAdmin(appId) ||
+        miniAdminChecklistAllowed(appId, resource.data) ||
+        committeeChecklistDocAllowed(appId, docId)
+      );
+      allow list: if request.auth != null && (
+        isSuperOrFullAdmin(appId) ||
+        miniAdminChecklistAllowed(appId, resource.data) ||
+        committeeChecklistListAllowed(appId, resource.data)
+      );
 
-      allow create: if request.auth != null && (isAdmin(appId) || isCommitteeApproved(appId));
+      allow create: if request.auth != null && (
+        isSuperOrFullAdmin(appId) ||
+        miniAdminChecklistAllowed(appId, request.resource.data) ||
+        committeeChecklistDataAllowed(appId, docId, request.resource.data)
+      );
 
       allow update: if request.auth != null && (
-        isAdmin(appId) ||
-        (hasCommitteeRole(appId) &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['hostel', 'role', 'committeeRole']))
+        isSuperOrFullAdmin(appId) ||
+        (
+          miniAdminChecklistAllowed(appId, resource.data) &&
+          miniAdminChecklistAllowed(appId, request.resource.data)
+        ) ||
+        (
+          committeeChecklistDataAllowed(appId, docId, request.resource.data) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])
+        )
       );
 
       allow delete: if request.auth != null && isSuperOrFullAdmin(appId);
     }
 
     match /artifacts/{appId}/public/data/checklist_reports/{docId} {
-      allow read, write: if request.auth != null && isAdmin(appId);
+      allow read, write: if request.auth != null && isSuperOrFullAdmin(appId);
     }
 
     match /artifacts/{appId}/audit_logs/{logId} {

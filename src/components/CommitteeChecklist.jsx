@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { db, appId } from '../lib/firebase';
 import {
-    doc, onSnapshot, setDoc, updateDoc, serverTimestamp, collection
+    doc, onSnapshot, setDoc, updateDoc, serverTimestamp, collection, query, where
 } from 'firebase/firestore';
 import { COMMITTEE_CHECKLISTS, COMMITTEE_ROLES } from
     '../lib/constants';
@@ -65,7 +65,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
         };
     };
     
-    const defaultDates = getDefaultHistoryDates();
+    const [defaultDates] = useState(getDefaultHistoryDates);
     
     const [historyDateFrom, setHistoryDateFrom] =
         useState(defaultDates.from);
@@ -208,6 +208,8 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                         dailyDocId);
                     try {
                         await setDoc(ref, {
+                            hostel,
+                            committeeRole,
                             submitted: true,
                             autoSubmitted: true,
                             submittedBy:
@@ -241,6 +243,8 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                             'checklists', monthlyDocId);
                         try {
                             await setDoc(ref, {
+                                hostel,
+                                committeeRole,
                                 submitted: true,
                                 autoSubmitted: true,
                                 submittedBy:
@@ -292,7 +296,9 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
         try {
             // Ensure document exists first (without submitted field - committee can't modify it)
             await setDoc(ref, {
-                date: todayStr
+                date: todayStr,
+                hostel,
+                committeeRole
             }, { merge: true });
 
             await updateDoc(ref, {
@@ -314,7 +320,9 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
         try {
             // Ensure document exists first (without submitted field - committee can't modify it)
             await setDoc(ref, {
-                month: currentMonth
+                month: currentMonth,
+                hostel,
+                committeeRole
             }, { merge: true });
 
             await updateDoc(ref, {
@@ -335,7 +343,9 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             dailyDocId);
         try {
             await setDoc(ref, {
-                date: todayStr
+                date: todayStr,
+                hostel,
+                committeeRole
             }, { merge: true });
 
             await updateDoc(ref, {
@@ -375,6 +385,8 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             const ref = doc(db, 'artifacts', appId,
                 'public', 'data', 'checklists', dailyDocId);
             await setDoc(ref, {
+                hostel,
+                committeeRole,
                 submitted: true,
                 submittedBy: userData?.name || user?.email,
                 submittedAt: serverTimestamp()
@@ -405,6 +417,8 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             const ref = doc(db, 'artifacts', appId,
                 'public', 'data', 'checklists', monthlyDocId);
             await setDoc(ref, {
+                hostel,
+                committeeRole,
                 submitted: true,
                 submittedBy: userData?.name || user?.email,
                 submittedAt: serverTimestamp()
@@ -425,8 +439,10 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             
             // Real-time listener for history data
             const unsubscribe = onSnapshot(
-                collection(db, 'artifacts', appId,
-                    'public', 'data', 'checklists'),
+                query(
+                    collection(db, 'artifacts', appId, 'public', 'data', 'checklists'),
+                    where('hostel', '==', hostel)
+                ),
                 (snap) => {
                     const docs = snap.docs
                         .map(d => ({
@@ -518,8 +534,10 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
         
         // Real-time listener for history data
         const unsubscribe = onSnapshot(
-            collection(db, 'artifacts', appId,
-                'public', 'data', 'checklists'),
+            query(
+                collection(db, 'artifacts', appId, 'public', 'data', 'checklists'),
+                where('hostel', '==', hostel)
+            ),
             (snap) => {
                 const docs = snap.docs
                     .map(d => ({
