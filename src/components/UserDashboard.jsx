@@ -28,6 +28,7 @@ import { ThemeSelector } from './ui/ThemeSelector';
 import { EmptyState } from './ui/EmptyState';
 
 const MENU_CACHE_TTL = 30 * 60 * 1000; // 30 minutes
+const isComplaintNoted = (status) => status === 'Noted' || status === 'Resolved';
 
 const getMenuFromCache = (cacheKey) => {
     try {
@@ -868,7 +869,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                             { id: 'menu', icon: Utensils, label: 'Menu' },
                             ...((config?.foodLimits || config?.foodLimitsByHostel) ? [{ id: 'foodlimits', icon: FileText, label: 'Guidelines' }] : []),
                             { id: 'feedback', icon: Star, label: 'Rate' },
-                            { id: 'complaints', icon: Camera, label: 'Proof' },
+                            { id: 'complaints', icon: Camera, label: 'Complaints' },
                             ...(userData?.committeeRole ? [
                                 { id: 'checklists', icon: ClipboardList, label: 'Checklists' }
                             ] : []),
@@ -1014,12 +1015,6 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                             title="Refresh data"
                         >
                             <RefreshCw size={16} />
-                        </button>
-                        <button
-                            onClick={onLogout}
-                            className="bg-surface-container-high hover:bg-surface-container-highest border border-outline/20 p-2 rounded-xl dark:rounded-pill transition-all text-on-surface-variant hover:text-error dark:hover:text-error"
-                        >
-                            <LogOut size={16} />
                         </button>
                     </div>
                 </div>
@@ -1411,7 +1406,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                     <div className="w-full max-w-4xl mx-auto space-y-6 animate-fade-in mt-4 pb-24">
                         <Card>
                             <h3 className="text-xl font-heading font-semibold text-on-surface mb-6 tracking-tight flex items-center gap-3">
-                                <Camera className="text-primary" size={24} /> Add Food Proof
+                                <Camera className="text-primary" size={24} /> Add proof for the complaint
                             </h3>
                             <div className="space-y-4">
                                 <Select
@@ -1441,7 +1436,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                                     />
                                 </div>
                                 <div>
-                                    <label className="text-xs font-semibold text-on-surface-variant mb-2.5 block">Photo / File Proof (Max 5)</label>
+                                    <label className="text-xs font-semibold text-on-surface-variant mb-2.5 block">Complaint photos or files (max 5)</label>
 
                                     <div className="flex gap-3 mb-4">
                                         {/* Camera Capture */}
@@ -1538,7 +1533,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                                                 <div className="w-full md:w-32 h-32 flex-shrink-0 relative rounded-2xl overflow-hidden border border-zinc-100 dark:border-white/10">
                                                     <img
                                                         src={activity.images[0]}
-                                                        alt="Proof"
+                                                        alt="Complaint attachment"
                                                         className="w-full h-full object-cover transition-transform group-hover:scale-110"
                                                     />
                                                     {activity.images.length > 1 && (
@@ -1553,7 +1548,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                                                 <div className="flex items-start justify-between">
                                                     <div>
                                                         <div className="flex items-center gap-2 mb-1">
-                                                            <span className="text-[10px] font-black text-primary uppercase tracking-widest">{activity.session}</span>
+                                                            <span className="text-[10px] font-black text-primary uppercase tracking-widest">{activity.session} complaint</span>
                                                             <span className="text-zinc-300 dark:text-zinc-700">•</span>
                                                             <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">{activity.date}</span>
                                                         </div>
@@ -1561,12 +1556,28 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                                                             "{activity.description || 'No description provided'}"
                                                         </p>
                                                     </div>
-                                                    <div className={`px-2.5 py-1 rounded-pill text-[9px] font-black uppercase tracking-widest border ${activity.status === 'Resolved'
+                                                    <span className={`px-2.5 py-1 rounded-pill text-[9px] font-black uppercase tracking-widest border ${isComplaintNoted(activity.status)
                                                         ? 'bg-green-500/10 text-green-500 border-green-500/20'
                                                         : 'bg-amber-500/10 text-amber-500 border-amber-500/20'
                                                         }`}>
-                                                        {activity.status}
-                                                    </div>
+                                                        {isComplaintNoted(activity.status) ? 'Noted' : 'Report submitted'}
+                                                    </span>
+                                                </div>
+
+                                                <div
+                                                    role="status"
+                                                    aria-live="polite"
+                                                    aria-atomic="true"
+                                                    aria-label={isComplaintNoted(activity.status)
+                                                        ? 'Report submitted. Noted by admin.'
+                                                        : 'Report submitted. Next: admin review.'}
+                                                    className="flex items-center gap-2 pt-1 text-[10px] font-semibold"
+                                                >
+                                                    <span className="text-primary">Report submitted</span>
+                                                    <span className={`h-px flex-1 ${isComplaintNoted(activity.status) ? 'bg-green-500' : 'bg-outline-strong'}`} />
+                                                    <span className={isComplaintNoted(activity.status) ? 'text-green-600 dark:text-green-400' : 'text-on-surface-variant'}>
+                                                        {isComplaintNoted(activity.status) ? 'Noted' : 'Next: admin review'}
+                                                    </span>
                                                 </div>
 
                                                 <div className="flex items-center justify-between pt-2 border-t border-outline/10">
@@ -2067,7 +2078,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                     { id: 'menu', icon: Utensils, label: 'Menu' },
                     ...((config?.foodLimits || config?.foodLimitsByHostel) ? [{ id: 'foodlimits', icon: FileText, label: 'Rules' }] : []),
                     { id: 'feedback', icon: Star, label: 'Rate' },
-                    { id: 'complaints', icon: Camera, label: 'Proof' },
+                    { id: 'complaints', icon: Camera, label: 'Complaints' },
                     ...(userData?.committeeRole ? [
                         { id: 'checklists', icon: ClipboardList, label: 'Checks' }
                     ] : []),

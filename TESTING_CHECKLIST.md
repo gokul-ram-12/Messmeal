@@ -11,6 +11,7 @@
 - [ ] **IntendedRole validation**: Mismatched roles must be rejected
 - [ ] **Session persistence**: User stays logged in after page refresh
 - [ ] **Logout**: All user data cleared from localStorage
+- [ ] **Logout confirmation**: Back cancels sign-out; Sign out ends the session; logout controls appear in Profile, not dashboard navigation
 
 ### Input Validation
 - [ ] **Profile name**: Min 2 chars, max 100 chars enforced
@@ -123,6 +124,10 @@
 - [ ] **Rating submission**: 1-5 stars work
 - [ ] **Comments**: Optional comments save properly
 - [ ] **Feedback view**: All ratings/comments display in admin
+
+### Complaint Reports
+- [ ] **Complaint submission**: Complaint and attachments submit and appear in student history as "Report submitted" with admin review as the next step
+- [ ] **Admin acknowledgement**: "Note it" changes the report to "Noted" in both admin and student views
 
 ### Notifications
 - [ ] **Toast messages**: All success/error messages display

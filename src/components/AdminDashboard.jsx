@@ -39,6 +39,7 @@ import { SpecialMealScheduleManager } from './admin/SpecialMealScheduleManager';
 import { DEFAULT_HOSTELS, DEFAULT_MESS_TYPES, MEAL_ORDER, INITIAL_SUPER_ADMIN_EMAIL, SUPER_ADMIN_EMAILS, DEFAULT_TAGLINE, DEFAULT_MEAL_TIMINGS, ALLOWED_DOMAINS, WHITELISTED_EMAILS, COMMITTEE_ROLES, COMMITTEE_CHECKLISTS } from '../lib/constants';
 
 const MAX_SUPER_ADMINS = 3;
+const isComplaintNoted = (status) => status === 'Noted' || status === 'Resolved';
 
 const getGreeting = () => {
     const hour = new Date().getHours();
@@ -2325,16 +2326,16 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         }
     };
 
-    const resolveProof = async (id) => {
+    const noteComplaint = async (id) => {
         try {
-            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'proofs', id), { status: 'Resolved' });
+            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'proofs', id), { status: 'Noted' });
             setSuccessModal({
                 isOpen: true,
-                title: "Complaint Resolved!",
-                message: "The report has been marked as resolved in the system gallery."
+                title: "Complaint noted",
+                message: "The complaint is now marked as noted for the student."
             });
-            toast.success("Complaint marked as resolved");
-        } catch { toast.error("Failed to resolve complaint"); }
+            toast.success("Complaint noted");
+        } catch { toast.error("Failed to note complaint"); }
     };
 
     const downloadImage = (imageUrl, filename) => {
@@ -2568,7 +2569,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
         { id: 'feedback', label: 'Feedback', icon: Star, roles: ['super_admin', 'admin', 'mini_admin'] },
         { id: 'reports', label: 'Bugs & Suggestions', icon: Bug, roles: ['super_admin', 'admin', 'mini_admin'] },
         { id: 'checklists', label: 'Checklists', icon: ClipboardList, roles: ['super_admin', 'admin', 'mini_admin'] },
-        { id: 'proofs', label: 'Proofs Gallery', icon: ImageIcon, roles: ['super_admin', 'admin', 'mini_admin'] },
+        { id: 'proofs', label: 'Complaints', icon: ImageIcon, roles: ['super_admin', 'admin', 'mini_admin'] },
         
         // User Management — all admins (mini_admin filtered to assigned blocks)
         { id: 'users', label: 'User Management', icon: Users, roles: ['super_admin', 'admin', 'mini_admin'] },
@@ -3574,7 +3575,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                             {/* Pending Issues Card */}
                             <div className="flex flex-col h-[380px] bg-surface dark:bg-surface rounded-2xl border border-outline/20 dark:border-outline/20 p-5 shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:shadow-none">
                                 <div className="flex justify-between items-center mb-4">
-                                    <h3 className="font-heading font-bold text-on-surface dark:text-on-surface text-base">Pending Issues</h3>
+                                    <h3 className="font-heading font-bold text-on-surface dark:text-on-surface text-base">New complaints</h3>
                                     <button onClick={() => setActiveTab('proofs')} className="text-xs font-bold text-primary dark:text-primary hover:underline">View All</button>
                                 </div>
                                 <div className="space-y-3 overflow-y-auto flex-grow scrollbar-hide pr-1">
@@ -3583,17 +3584,17 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     ) : proofs.filter(p => !p.status || p.status === 'Pending').length === 0 ? (
                                         <div className="flex flex-col items-center justify-center h-full text-on-surface-variant space-y-2 py-8">
                                             <Check size={28} className="text-primary" />
-                                            <p className="text-xs font-bold uppercase tracking-widest text-on-surface">All issues resolved</p>
+                                            <p className="text-xs font-bold uppercase tracking-widest text-on-surface">No complaints awaiting review</p>
                                         </div>
                                     ) : (
                                         proofs.filter(p => !p.status || p.status === 'Pending').slice(0, 5).map(p => (
                                             <div key={p.id} className="p-3 rounded-xl border transition-colors bg-surface-container border-outline/20 hover:border-primary/40">
                                                 <div className="flex justify-between items-start">
                                                     <div>
-                                                        <p className="font-semibold text-primary text-sm mb-0.5">{p.session} · {p.date}</p>
+                                                        <p className="font-semibold text-primary text-sm mb-0.5">{p.session} complaint · {p.date}</p>
                                                         <p className="text-xs font-medium text-on-surface-variant">{p.studentName}</p>
                                                     </div>
-                                                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/30">Pending</span>
+                                                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/30">Report submitted</span>
                                                 </div>
                                             </div>
                                         ))
@@ -5335,7 +5336,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                     <div className="space-y-6 max-w-7xl">
                         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-surface dark:bg-surface border border-outline/20 p-5 rounded-3xl shadow-sm">
                             <h3 className="text-xl font-heading font-bold text-on-surface text-on-surface tracking-tight flex items-center gap-3">
-                                <ImageIcon className="text-error" size={24} /> Proofs Gallery
+                                <ImageIcon className="text-error" size={24} /> Complaints
                                 <Badge variant="secondary" className="ml-2 bg-error/10 text-error border-error/20 font-black">{filteredProofs.length}</Badge>
                             </h3>
                             <div className="flex flex-wrap items-center gap-3">
@@ -5461,7 +5462,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                     ) : (
                                         <div className="w-full h-60 bg-zinc-100 dark:bg-black/40 flex flex-col items-center justify-center text-zinc-400 dark:text-zinc-500 border-b border-outline/20">
                                             <AlertTriangle size={32} className="mb-3 opacity-20" />
-                                            <span className="text-[10px] font-black uppercase tracking-widest opacity-40">No Proof Attached</span>
+                                            <span className="text-[10px] font-black uppercase tracking-widest opacity-40">No attachments provided</span>
                                         </div>
                                     )}
                                     <div className="p-5 flex flex-col flex-grow">
@@ -5469,12 +5470,12 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                             <div>
                                                 <p className="font-heading font-black text-on-surface text-on-surface text-base tracking-tight">{proof.studentName}</p>
                                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
-                                                    <span className="text-[10px] font-bold text-zinc-500 bg-zinc-100 dark:bg-surface/5 px-2 py-0.5 rounded-md">{proof.session}</span>
+                                                    <span className="text-[10px] font-bold text-zinc-500 bg-zinc-100 dark:bg-surface/5 px-2 py-0.5 rounded-md">{proof.session} complaint</span>
                                                     <span className="text-[10px] font-bold text-zinc-500">{proof.date}</span>
                                                 </div>
                                             </div>
-                                            <Badge variant={proof.status === 'Resolved' ? 'success' : 'warning'} className="font-black text-[9px] px-2 py-0.5">
-                                                {(proof.status || 'Pending').toUpperCase()}
+                                            <Badge variant={isComplaintNoted(proof.status) ? 'success' : 'warning'} className="font-black text-[9px] px-2 py-0.5">
+                                                {isComplaintNoted(proof.status) ? 'NOTED' : 'REPORT SUBMITTED'}
                                             </Badge>
                                         </div>
                                         {proof.description && (
@@ -5485,16 +5486,16 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                                         <div className="mt-auto pt-6">
                                             {(!proof.status || proof.status === 'Pending') ? (
                                                 <Button
-                                                    onClick={() => resolveProof(proof.id)}
+                                                    onClick={() => noteComplaint(proof.id)}
                                                     variant="secondary"
                                                     className="w-full py-2.5 bg-primary/5 border-primary/20 hover:bg-primary/10 text-primary shadow-none font-bold text-xs"
                                                 >
-                                                    <CheckCircle2 size={14} className="mr-2" /> Mark as Resolved
+                                                    <CheckCircle2 size={14} className="mr-2" /> Note it
                                                 </Button>
                                             ) : (
                                                 <div className="flex items-center justify-center gap-2 py-2 px-4 bg-zinc-50 dark:bg-surface/5 rounded-xl border border-outline/10">
                                                     <CheckCircle2 size={14} className="text-zinc-400" />
-                                                    <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest">Case Resolved</span>
+                                                    <span className="text-[10px] font-black text-zinc-400 uppercase tracking-widest">Noted</span>
                                                 </div>
                                             )}
                                         </div>
@@ -5505,7 +5506,7 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                         {filteredProofs.length === 0 && (
                             <div className="text-center py-20 border-2 border-dashed border-outline/20 rounded-[40px] bg-surface/50 dark:bg-transparent backdrop-blur-sm">
                                 <Search size={48} className="mx-auto text-zinc-300 mb-4" />
-                                <p className="text-sm font-black text-zinc-400 uppercase tracking-[0.2em]">No matching proofs found</p>
+                                <p className="text-sm font-black text-zinc-400 uppercase tracking-[0.2em]">No matching complaints found</p>
                                 <button
                                     onClick={() => { setProofDateFilter(''); setProofHostelFilter('ALL'); setProofMessTypeFilter('ALL'); }}
                                     className="mt-4 text-xs font-bold text-primary hover:underline"
@@ -6899,10 +6900,6 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                     <button onClick={onSwitchToUser}
                         className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-primary transition-colors font-semibold text-sm min-h-[44px]">
                         <LayoutDashboard size={16} /> <span>User View</span>
-                    </button>
-                    <button onClick={onLogout}
-                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-error hover:bg-error/10 transition-colors font-semibold text-sm min-h-[44px]">
-                        <LogOut size={16} /> <span>Logout</span>
                     </button>
                 </div>
             </aside>

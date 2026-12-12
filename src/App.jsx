@@ -13,6 +13,7 @@ import { LandingPage } from './components/LandingPage';
 import { InstallAppModal } from './components/ui/InstallAppModal';
 import { LoadingScreen } from './components/ui/LoadingScreen';
 import { SplashScreen } from './components/ui/SplashScreen';
+import { ConfirmModal } from './components/ui/ConfirmModal';
 import { AnimatePresence } from 'framer-motion';
 
 const ProfileSetupScreen = lazy(() =>
@@ -101,6 +102,7 @@ const App = () => {
   const [authError, setAuthError] = useState(null);
   const [config, setConfig] = useState(null);
   const [isBlocked, setIsBlocked] = useState(false); // true when non-VIT email signed in
+  const [showLogoutConfirmation, setShowLogoutConfirmation] = useState(false);
   const [showSplash, setShowSplash] = useState(() => {
     try {
       return !sessionStorage.getItem('messmeal_skip_splash');
@@ -538,6 +540,8 @@ const App = () => {
     changeViewMode('user');
   };
 
+  const requestLogout = () => setShowLogoutConfirmation(true);
+
   const handleProfileComplete = async (profileData) => {
     let updatePayload = null;
     try {
@@ -677,7 +681,7 @@ const App = () => {
                   <p className="text-sm text-on-surface-variant mb-6 leading-relaxed">
                     Contact the mess admin. Your access has been restricted.
                   </p>
-                  <button onClick={logout} className="w-full py-3 bg-surface-container hover:bg-surface-container-high border border-outline text-on-surface font-semibold rounded-xl transition-colors text-sm flex items-center justify-center gap-2">
+                  <button onClick={requestLogout} className="w-full py-3 bg-surface-container hover:bg-surface-container-high border border-outline text-on-surface font-semibold rounded-xl transition-colors text-sm flex items-center justify-center gap-2">
                     Logout from {user.email}
                   </button>
                 </div>
@@ -701,7 +705,7 @@ const App = () => {
                   <AdminDashboard
                     user={user}
                     userData={userData}
-                    onLogout={logout}
+                    onLogout={requestLogout}
                     onSwitchToUser={() => changeViewMode('user')}
                     config={config}
                     onUpdateConfig={onUpdateConfig}
@@ -717,7 +721,7 @@ const App = () => {
                   <UserDashboard
                     user={user}
                     userData={userData}
-                    onLogout={logout}
+                    onLogout={requestLogout}
                     onSwitchToAdmin={() => changeViewMode('admin')}
                     canSwitchToAdmin={canSwitchToAdmin}
                     config={config}
@@ -728,6 +732,19 @@ const App = () => {
                 </Suspense>
               </ErrorBoundary>
             )}
+            <ConfirmModal
+              isOpen={showLogoutConfirmation}
+              title="Sign out?"
+              message="Are you sure you want to sign out of MessMeal?"
+              confirmText="Sign out"
+              cancelText="Back"
+              isDestructive
+              onConfirm={async () => {
+                setShowLogoutConfirmation(false);
+                await logout();
+              }}
+              onCancel={() => setShowLogoutConfirmation(false)}
+            />
             <InstallAppModal />
           </div>
         )}

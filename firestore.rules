@@ -457,7 +457,7 @@ service cloud.firestore {
         ) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
         resource.data.get('status', null) == 'Pending' &&
-        request.resource.data.get('status', null) == 'Resolved';
+        request.resource.data.get('status', null) == 'Noted';
       allow delete: if request.auth != null && (
         isSuperOrFullAdmin(appId) ||
         miniAdminAllowed(appId, resource.data.hostel)
