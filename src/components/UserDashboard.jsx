@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { motion as Motion } from 'framer-motion';
 import { collection, addDoc, query, where, onSnapshot, doc, setDoc, updateDoc, getDocs, serverTimestamp, orderBy, limit } from 'firebase/firestore';
 import { db, appId } from '../lib/firebase';
 import { Utensils, User, LogOut, Camera, Shield, MessageSquare, Star, X, CheckCircle2, AlertTriangle, Clock4, Lock as LockIcon, Megaphone, RefreshCw, FileText, Image as ImageIcon, PlusCircle, Bell, BellOff, BellRing } from 'lucide-react';
@@ -1039,7 +1040,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                 ) : (
                     <>
                         {isPending && (
-                    <motion.div
+                    <Motion.div
                         initial={{ opacity: 0, scale: 0.95 }}
                         animate={{ opacity: 1, scale: 1 }}
                         className="mb-8 mt-4 bg-amber-500/10 border border-amber-500/20 rounded-[2rem] p-6 flex items-center gap-5 shadow-sm"
@@ -1053,12 +1054,12 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                                 You can view menus and notices now. Interactive features like ratings and reports will be enabled once an administrator approves your account.
                             </p>
                         </div>
-                    </motion.div>
+                    </Motion.div>
                 )}
 
                 {/* Faculty Admin Request Banner */}
                 {userData?.role === 'faculty' && userData?.adminApproved !== true && userData?.adminRequested !== true && (
-                    <motion.div
+                    <Motion.div
                         initial={{ opacity: 0, scale: 0.95 }}
                         animate={{ opacity: 1, scale: 1 }}
                         className="mb-4 mt-2 bg-blue-500/10 border border-blue-500/20 rounded-[2rem] p-5 flex items-center gap-5 shadow-sm"
@@ -1084,11 +1085,11 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                         >
                             Request Admin Access
                         </button>
-                    </motion.div>
+                    </Motion.div>
                 )}
 
                 {userData?.role === 'faculty' && userData?.adminRequested === true && userData?.adminApproved !== true && (
-                    <motion.div
+                    <Motion.div
                         initial={{ opacity: 0, scale: 0.95 }}
                         animate={{ opacity: 1, scale: 1 }}
                         className="mb-4 mt-2 bg-amber-500/10 border border-amber-500/20 rounded-[2rem] p-5 flex items-center gap-4 shadow-sm"
@@ -1099,7 +1100,7 @@ export const UserDashboard = ({ user, userData, onLogout, onSwitchToAdmin, canSw
                         <p className="text-sm font-bold text-amber-600 dark:text-amber-400">
                             ⏳ Admin access request pending approval...
                         </p>
-                    </motion.div>
+                    </Motion.div>
                 )}
 
                 {activeTab === 'menu' && (

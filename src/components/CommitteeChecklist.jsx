@@ -18,9 +18,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
     const checklistMeals = committeeRole === 'mess_attendant'
         ? ['Breakfast', 'Lunch', 'Snacks', 'Dinner']
         : ['Breakfast', 'Lunch', 'Dinner'];
-    const user_hostel = userData?.hostel || 'GENERAL';
-    // Use assigned committee hostel for checklist (locked by admin), fallback to user's hostel
-    const hostel = userData?.assignedCommitteeHostel || user_hostel;
+    const hostel = userData?.assignedCommitteeHostel || '';
     
     // Check if user is an admin (can edit hostel in checklists)
     const isAdmin = userData?.role === 'admin' || userData?.role === 'mini_admin' || userData?.role === 'super_admin';
@@ -157,7 +155,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
 
     // Real-time listener for daily checklist
     useEffect(() => {
-        if (!committeeRole || !checklist?.daily) return;
+        if (!committeeRole || !hostel || !checklist?.daily) return;
         const ref = doc(db, 'artifacts', appId,
             'public', 'data', 'checklists', dailyDocId);
         const unsub = onSnapshot(ref, (snap) => {
@@ -170,11 +168,11 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             }
         });
         return () => unsub();
-    }, [committeeRole, hostel, todayStr]);
+    }, [committeeRole, hostel, todayStr, dailyDocId, checklist?.daily]);
 
     // Real-time listener for monthly checklist
     useEffect(() => {
-        if (!committeeRole || !checklist?.monthly) return;
+        if (!committeeRole || !hostel || !checklist?.monthly) return;
         const ref = doc(db, 'artifacts', appId,
             'public', 'data', 'checklists', monthlyDocId);
         const unsub = onSnapshot(ref, (snap) => {
@@ -185,9 +183,11 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             }
         });
         return () => unsub();
-    }, [committeeRole, hostel, currentMonth]);
+    }, [committeeRole, hostel, currentMonth, monthlyDocId, checklist?.monthly]);
 
     useEffect(() => {
+        if (!committeeRole || !hostel) return;
+
         const checkAutoLock = async () => {
             const now = new Date();
             const totalSeconds =
@@ -273,8 +273,8 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
             );
             return () => clearInterval(interval);
         }
-    }, [userData, user, dailyDocId, monthlyDocId,
-        checklist]);
+    }, [userData, user, dailyDocId, monthlyDocId, checklist,
+        committeeRole, hostel, isDailyLocked, isMonthlyLocked]);
 
     useEffect(() => {
         const now = new Date();
@@ -431,6 +431,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
     };
 
     const fetchHistory = () => {
+        if (!committeeRole || !hostel) return;
         setHistoryLoading(true);
         try {
             // Ensure we have valid date range (use full month if not specified)
@@ -528,7 +529,7 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
     }, [historyData, historyDateFrom, historyDateTo, parseChecklistFromId]);
 
     useEffect(() => {
-        if (!showHistory) return;
+        if (!showHistory || !committeeRole || !hostel) return;
         
         const fromDate = historyDateFrom || defaultDates.from;
         const toDate = historyDateTo || defaultDates.to;
@@ -704,6 +705,22 @@ export const CommitteeChecklist = ({ user, userData, config }) => {
                 <p className="text-xs mt-2">
                     Contact your super admin to get assigned
                     to a committee.
+                </p>
+            </div>
+        );
+    }
+
+    if (!hostel) {
+        return (
+            <div className="p-8 text-center text-zinc-400">
+                <ClipboardList size={40}
+                    className="mx-auto mb-4 opacity-30" />
+                <p className="font-bold text-sm uppercase
+                    tracking-widest">
+                    Checklist hostel not assigned
+                </p>
+                <p className="text-xs mt-2">
+                    Contact an administrator to assign your committee hostel.
                 </p>
             </div>
         );

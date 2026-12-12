@@ -53,42 +53,20 @@ service cloud.firestore {
     function committeeHostel(appId) {
       let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
       let assignedHostel = userDoc != null ? userDoc.data.get('assignedCommitteeHostel', '') : '';
-      let profileHostel = userDoc != null ? userDoc.data.get('hostel', '') : '';
-      return assignedHostel is string && assignedHostel != ''
-        ? assignedHostel
-        : (profileHostel is string ? profileHostel : '');
+      return assignedHostel is string ? assignedHostel : '';
     }
 
-    function committeeChecklistDocAllowed(appId, docId) {
+    function committeeChecklistDataAllowed(appId, checklistData) {
       let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
       let committeeRole = userDoc != null ? userDoc.data.get('committeeRole', '') : '';
       let hostel = committeeHostel(appId);
       return isCommitteeApproved(appId) &&
-        committeeRole is string &&
-        committeeRole != '' &&
-        hostel is string &&
-        hostel != '' &&
-        docId.matches('^' + committeeRole + '_' + hostel + '_.*$');
-    }
-
-    function committeeChecklistDataAllowed(appId, docId, checklistData) {
-      let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
-      let committeeRole = userDoc != null ? userDoc.data.get('committeeRole', '') : '';
-      let hostel = committeeHostel(appId);
-      return committeeChecklistDocAllowed(appId, docId) &&
         committeeRole is string &&
         committeeRole != '' &&
         hostel is string &&
         hostel != '' &&
         checklistData.get('committeeRole', null) == committeeRole &&
         checklistData.get('hostel', null) == hostel;
-    }
-
-    function committeeChecklistListAllowed(appId, checklistData) {
-      let userDoc = get(/databases/$(database)/documents/artifacts/$(appId)/users/$(request.auth.uid));
-      return isCommitteeApproved(appId) &&
-        checklistData.get('hostel', null) == committeeHostel(appId) &&
-        checklistData.get('committeeRole', null) == userDoc.data.get('committeeRole', null);
     }
 
     function isVerifiedAuth() {
@@ -558,18 +536,18 @@ service cloud.firestore {
       allow get: if request.auth != null && (
         isSuperOrFullAdmin(appId) ||
         miniAdminChecklistAllowed(appId, resource.data) ||
-        committeeChecklistDocAllowed(appId, docId)
+        committeeChecklistDataAllowed(appId, resource.data)
       );
       allow list: if request.auth != null && (
         isSuperOrFullAdmin(appId) ||
         miniAdminChecklistAllowed(appId, resource.data) ||
-        committeeChecklistListAllowed(appId, resource.data)
+        committeeChecklistDataAllowed(appId, resource.data)
       );
 
       allow create: if request.auth != null && (
         isSuperOrFullAdmin(appId) ||
         miniAdminChecklistAllowed(appId, request.resource.data) ||
-        committeeChecklistDataAllowed(appId, docId, request.resource.data)
+        committeeChecklistDataAllowed(appId, request.resource.data)
       );
 
       allow update: if request.auth != null && (
@@ -579,7 +557,8 @@ service cloud.firestore {
           miniAdminChecklistAllowed(appId, request.resource.data)
         ) ||
         (
-          committeeChecklistDataAllowed(appId, docId, request.resource.data) &&
+          committeeChecklistDataAllowed(appId, resource.data) &&
+          committeeChecklistDataAllowed(appId, request.resource.data) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'items', 'sessionRemarks', 'date', 'month', 'hostel', 'committeeRole',
             'submitted', 'autoSubmitted', 'submittedBy', 'submittedAt',

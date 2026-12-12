@@ -999,6 +999,13 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             const userRef = doc(db, 'artifacts', appId, 'users', userId);
             const userSnap = await getDoc(userRef);
             const userData = userSnap.data();
+            const assignedHostel = String(hostel || userData?.hostel || '').trim();
+            const allowedHostels = config?.hostels || DEFAULT_HOSTELS;
+
+            if (role && (!assignedHostel || !allowedHostels.includes(assignedHostel))) {
+                toast.error('Choose a valid checklist hostel before assigning a committee role.');
+                return;
+            }
             
             // Only update if assigning a new role (not removing)
             const updateData = {
@@ -1007,12 +1014,8 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
             };
             
             // If assigning a committee role (not null), assign the hostel
-            if (role && hostel) {
-                updateData.assignedCommitteeHostel = hostel;
-                updateData.assignedCommitteeHostelAt = serverTimestamp();
-            } else if (role && !hostel) {
-                // If role is assigned but no hostel provided, use user's current hostel
-                updateData.assignedCommitteeHostel = userData?.hostel || '';
+            if (role) {
+                updateData.assignedCommitteeHostel = assignedHostel;
                 updateData.assignedCommitteeHostelAt = serverTimestamp();
             } else if (!role) {
                 // Remove committee role and hostel assignment
@@ -1026,11 +1029,11 @@ export const AdminDashboard = ({ user, userData, onLogout, onSwitchToUser, confi
                 previousCommitteeRole: userData?.committeeRole,
                 newCommitteeRole: role,
                 newCommitteeRoleLabel: role ? COMMITTEE_ROLES[role] : 'None',
-                assignedCommitteeHostel: hostel || userData?.hostel || 'None'
+                assignedCommitteeHostel: role ? assignedHostel : 'None'
             });
             
             toast.success(role
-                ? `Committee role assigned: ${COMMITTEE_ROLES[role]} (${hostel || userData?.hostel})`
+                ? `Committee role assigned: ${COMMITTEE_ROLES[role]} (${assignedHostel})`
                 : 'Committee role removed.'
             );
         } catch (error) {

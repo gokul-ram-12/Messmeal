@@ -104,6 +104,9 @@
 - [ ] **User profile update**: Only safe fields can be updated
 - [ ] **Role tampering**: Users cannot modify their own role
 - [ ] **Checklist tampering**: Users cannot modify hostel/role on checklist
+- [ ] **Committee checklist isolation**: A committee user can read only documents matching their assigned committee role and assigned hostel, including direct document reads and history queries
+- [ ] **Profile hostel changes**: Changing a committee user's profile hostel does not change their checklist access
+- [ ] **Missing committee assignment**: A committee user without an assigned committee hostel is denied checklist access until an administrator assigns one
 - [ ] **Audit logs**: Write-protected, only admin can update
 - [ ] **Field validation**: Empty fields rejected by rules
 

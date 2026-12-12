@@ -375,16 +375,7 @@ const App = () => {
       setIsBlocked(false);
 
       // RULE 2: Validate intendedRole against email domain & permissions
-      if (intendedRole === 'admin') {
-        // Only super_admin emails can access admin portal
-        if (!isSuperAdminEmail) {
-          await signOut(auth);
-          setAuthError('Admin access requires authorization. Contact your administrator.');
-          toast.error('You do not have admin privileges.');
-          setActionLoading(false);
-          return;
-        }
-      } else if (intendedRole === 'faculty') {
+      if (intendedRole === 'faculty') {
         // Only faculty domain emails can access faculty portal
         if (!isFacultyDomain && !isSuperAdminEmail) {
           await signOut(auth);
