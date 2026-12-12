@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
     User, Briefcase, Shield, AlertCircle, MessageSquarePlus,
-    Loader2, Utensils
+    Loader2
 } from 'lucide-react';
 import { DEFAULT_TAGLINE } from '../lib/constants';
 import { UnifiedFeedbackModal } from './UnifiedFeedbackModal';
@@ -71,23 +71,10 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
             {/* Top Bar */}
             <header className="w-full border-b border-outline bg-surface">
                 <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                        <img
-                            src="/logo.png"
-                            alt="MessMeal"
-                            className="h-8 w-8 object-contain"
-                            onError={(e) => { e.target.src = '/pwa-512x512.png'; }}
-                        />
-                        <span className="text-xl font-bold tracking-tight">
-                            <span className="font-brand-mess text-primary">Mess</span>
-                            <span className="font-brand-meal text-secondary">Meal</span>
-                        </span>
-                    </div>
-
                     <button
                         type="button"
                         onClick={() => setIsFeedbackOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-on-surface-variant hover:text-on-surface bg-surface-container hover:bg-surface-container-high border border-outline rounded-lg transition-colors"
+                        className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-on-surface-variant hover:text-on-surface bg-surface-container hover:bg-surface-container-high border border-outline rounded-lg transition-colors"
                     >
                         <MessageSquarePlus size={14} />
                         Report Issue
@@ -99,19 +86,16 @@ export const LandingPage = ({ onLogin, loading, error, config }) => {
             <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-8 sm:py-12">
                 <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
                     {/* Left Column: Campus Dining Context */}
-                    <div className="lg:col-span-6 space-y-5">
-                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-surface-container border border-outline text-xs font-medium text-on-surface-variant">
-                            <Utensils size={13} className="text-primary" />
-                            VIT-AP Campus Dining
-                        </div>
-
-                        <h1 className="font-heading text-3xl sm:text-4xl font-bold tracking-tight text-on-surface leading-[1.15]">
-                            Daily hostel menus, live notices, and dining feedback in one place.
+                    <div className="lg:col-span-6 flex flex-col items-center text-center lg:items-start lg:text-left">
+                        <img
+                            src="/logo.png"
+                            alt="MessMeal dining logo"
+                            className="w-44 h-44 sm:w-56 sm:h-56 object-contain"
+                            onError={(e) => { e.currentTarget.src = '/pwa-512x512.png'; }}
+                        />
+                        <h1 className="mt-4 font-heading text-2xl sm:text-3xl font-bold tracking-tight text-on-surface leading-tight">
+                            Eat on time : Be on time
                         </h1>
-
-                        <p className="text-sm sm:text-base text-on-surface-variant leading-relaxed max-w-lg">
-                            Check your hostel’s Veg, Non-Veg, and Special mess menus, get instant mess alerts, and rate meals directly for the dining committee.
-                        </p>
                     </div>
 
                     {/* Right Column: Sign-In Panel */}
